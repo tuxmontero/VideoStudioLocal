@@ -81,14 +81,23 @@ derivados son regenerables) o envía el job de nuevo.
 
 ## Detectar silencios devuelve cero rangos
 
-1. `silencedetect` necesita `-loglevel info`; con `error` no imprime nada. Comprueba que
+1. **Ruido de fondo (caso habitual)**: `silencedetect` compara con un umbral absoluto en
+   dBFS. El preset normal usa −35 dB; si el ruido ambiente está por encima (en una grabación
+   real de calle/supermercado el nivel medio puede ser −22 dB y las pausas quedarse en
+   −25 dB), no hay ningún instante por debajo de −35 dB y salen 0 rangos. Escribe un
+   **Umbral** mayor (menos negativo) en la tarjeta Silencios, por ejemplo `-20` (o `-15`),
+   y vuelve a detectar; el `params.noiseDb` de la detección muestra el usado. Con ruido
+   alto revisa y aplica solo los candidatos útiles: saldrán más rangos (pausas de 0,45 s y
+   respiraciones).
+2. `silencedetect` necesita `-loglevel info`; con `error` no imprime nada. Comprueba que
    el job pasa `logLevel: 'info'` al `FfmpegRunner`.
-2. Si la grabación es muy baja (`volumedetect` < −45 dB) el job sube la ganancia **solo en
-   el análisis** y lo deja en `params.gainDb`. Si el sonido de fondo supera el umbral del
-   preset, prueba `soft`.
-3. El preset agresivo (−30 dB, 0,3 s) recorta pausas que el normal ignora; si sigue sin
-   detectar, revisa que el audio exista: `ffprobe -show_streams` debe listar un stream de
-   tipo `audio`.
+3. Si la grabación es muy baja (`volumedetect` < −45 dB) el job sube la ganancia **solo en
+   el análisis** y lo deja en `params.gainDb`; la ganancia no cambia el umbral en dBFS
+   frente al ruido.
+4. El preset `agresivo` (−30 dB, 0,3 s) detecta pausas más cortas pero exige un fondo más
+   silencioso que `normal`; en grabaciones ruidosas no sirve: usa el **Umbral** manual.
+5. Comprueba que el audio existe: `ffprobe -show_streams` debe listar un stream de tipo
+   `audio`.
 
 ## Un job pausado bloquea el carril
 

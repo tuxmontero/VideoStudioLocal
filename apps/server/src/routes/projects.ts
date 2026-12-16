@@ -151,7 +151,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectDeps): 
       id: randomUUID(),
       type: 'detect_silence',
       videoId: project.videoId,
-      payloadJson: JSON.stringify({ projectId: id, preset: body.preset }),
+      payloadJson: JSON.stringify({ projectId: id, preset: body.preset, noiseDb: body.noiseDb }),
     });
     jobs.notifyNewJob();
     return reply.code(202).send(JobAcceptedSchema.parse({ jobId: job.id, status: 'queued' }));

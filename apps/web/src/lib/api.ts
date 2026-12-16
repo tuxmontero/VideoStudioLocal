@@ -290,10 +290,11 @@ export async function getSilences(projectId: string): Promise<SilenceDetection[]
 export async function detectSilences(
   projectId: string,
   preset?: SilencePreset,
+  noiseDb?: number,
 ): Promise<{ jobId: string; status: string }> {
   return request(`/projects/${encodeURIComponent(projectId)}/silences/detect`, {
     method: 'POST',
-    body: JSON.stringify({ preset }),
+    body: JSON.stringify({ preset, noiseDb }),
   });
 }
 

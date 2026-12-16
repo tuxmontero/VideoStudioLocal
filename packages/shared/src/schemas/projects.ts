@@ -143,7 +143,11 @@ export const SilenceDetectionSchema = z.object({
 export type SilenceDetection = z.infer<typeof SilenceDetectionSchema>;
 
 export const SilenceDetectBodySchema = z
-  .object({ preset: SilencePresetSchema.optional() })
+  .object({
+    preset: SilencePresetSchema.optional(),
+    /** Umbral en dBFS (p. ej. -20 con ruido de fondo); sustituye al del preset. */
+    noiseDb: z.number().min(-60).max(-5).optional(),
+  })
   .strict();
 
 export const SilenceApplyBodySchema = z

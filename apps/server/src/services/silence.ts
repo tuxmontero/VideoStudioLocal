@@ -33,6 +33,8 @@ export interface SilenceAnalysisOptions {
   durationMs: number;
   presetName: SilencePreset;
   runner: FfmpegRunner;
+  /** Sustituye el umbral del preset (útil con ruido de fondo). */
+  noiseDb?: number;
   signal?: AbortSignal;
   onSpawn?: (controls: ProcessControls | null) => void;
   onProgress?: (fraction: number, stage: 'nivel' | 'silencios') => void;
@@ -68,8 +70,9 @@ export async function analyzeSilences(
   const meanVolumeDb = parseMeanVolume(analysis.stderr);
   const gainDb = pickAnalysisGain(meanVolumeDb);
 
+  const noiseDb = options.noiseDb ?? preset.noiseDb;
   const durationSeconds = (preset.minDurationMs / 1000).toFixed(2);
-  const detector = `silencedetect=noise=${preset.noiseDb}dB:d=${durationSeconds}`;
+  const detector = `silencedetect=noise=${noiseDb}dB:d=${durationSeconds}`;
   // La ganancia se aplica SOLO al análisis: el original nunca se normaliza.
   const filter = gainDb > 0 ? `volume=${gainDb}dB,${detector}` : detector;
 
@@ -94,7 +97,7 @@ export async function analyzeSilences(
     meanVolumeDb,
     gainDb,
     params: {
-      noiseDb: preset.noiseDb,
+      noiseDb,
       minDurationMs: preset.minDurationMs,
       paddingMs: preset.paddingMs,
       gainDb,
@@ -106,6 +109,7 @@ export async function analyzeSilences(
 interface DetectPayload {
   projectId?: string;
   preset?: SilencePreset;
+  noiseDb?: number;
 }
 
 const parsePayload = (raw: string | null): DetectPayload => {
@@ -143,6 +147,7 @@ export function createDetectSilenceHandler(deps: DetectDeps): JobHandler {
       durationMs: video.durationMs,
       presetName,
       runner,
+      noiseDb: typeof payload.noiseDb === 'number' ? payload.noiseDb : undefined,
       signal: ctx.signal,
       onSpawn: ctx.registerProcess,
       onProgress: (fraction, stage) => {

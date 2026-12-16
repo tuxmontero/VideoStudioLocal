@@ -129,6 +129,119 @@ make test
 make typecheck
 ```
 
+## Cómo usar la herramienta (paso a paso)
+
+La app se abre en <http://localhost:3000> (con `make up` ya levantado). El orden recomendado es:
+**subir → preparar → crear proyecto → (transcribir) → cortar/detectar → overlays/subtítulos/audio →
+exportar**. El vídeo original nunca se modifica: todo lo que editas se guarda como cortes en la
+EDL del proyecto y puedes volver atrás desde el historial.
+
+### 1. Sube el vídeo
+
+1. Entra en **Biblioteca** y arrastra un vídeo vertical (o pulsa la zona de subida para
+   elegirlo). Formatos: MP4, MOV, M4V, WEBM o MKV.
+2. Espera a que termine la subida. El original se guarda en
+   `~/VideoStudio/uploads/<id>/original.<ext>` y se marca como solo lectura.
+3. En la lista del vídeo pulsa **Preparar** (si no se preparó solo). Genera el proxy 720p,
+   la miniatura y la onda de audio; verás el progreso en la propia tarjeta.
+   - Es imprescindible para editar con fluidez y para la previsualización.
+   - Si has grabado desde la propia app (**Grabar**), el proxy y el proyecto se crean solos.
+
+### 2. Crea el proyecto
+
+1. Ve a **Proyectos**.
+2. En **Nuevo proyecto**, elige el vídeo de la lista y escribe un nombre (opcional).
+3. Pulsa **Crear proyecto**. Se abre el editor del proyecto (`#/projects/<id>`).
+   - Hay un proyecto por vídeo; el vídeo original se conserva aunque borres el proyecto.
+
+### 3. Edita los cortes
+
+En el editor tienes a la izquierda el reproductor (con el proxy) y la línea de tiempo:
+verde = tramos conservados, rojo = cortes. Los botones **Proxy** / **Vista final** cambian
+entre ver el proxy original y ver la composición final con subtítulos, overlays y branding.
+
+- **Cortes manuales**: escribe `Entra (s)` y `Sale (s)` con los tiempos del vídeo original, o
+  usa **Usar posición** en la reproducción, y pulsa **Añadir corte**. La tabla **Cortes** los
+  lista; puedes activarlos/desactivarlos, cambiar su rango o borrarlos.
+- **Detectar silencios**: en la tarjeta **Silencios** elige el preset y pulsa **Detectar**.
+  - La detección **solo propone**: aparece la lista de rangos candidatos con casilla; marca
+    los que quieras y pulsa **Aplicar N cortes**. Hasta entonces no se toca la EDL.
+  - **Si tu grabación tiene ruido de fondo** (calle, ventilador, música de ambiente…), el
+    umbral por defecto (`Normal`, −35 dB) puede no encontrar nada porque el ruido nunca baja
+    de −35 dB. En el campo **Umbral** escribe un valor menos negativo, por ejemplo **−20**
+    (o prueba −25), y vuelve a pulsar **Detectar**. El preset define el umbral y la duración
+    mínima; el campo Umbral solo sustituye el umbral. Un vídeo con mucho ruido puede dar
+    muchos candidatos: revisa y aplica solo los tramos que tengan sentido.
+  - El resultado guarda el número de silencios, el nivel medio y el umbral usados; puedes
+    repetir la detección con otro umbral cuando quieras.
+- **Por texto (F3)**: si transcribes el vídeo, en la tarjeta **Transcripción** puedes
+  seleccionar palabras (clic en la primera y en la última; `Esc` cancela) y pulsar **Cortar
+  selección**; también puedes quitar todas las muletillas con **Quitar muletillas (N)** o
+  buscar una palabra. La transcripción se genera con **Transcribir** (local, faster-whisper
+  en GPU). Re-transcribir sustituye el texto pero no toca los cortes.
+- **Historial**: cada cambio crea una versión (v1, v2…). **Restaurar** no viaja al pasado:
+  añade una versión nueva con el estado elegido, así que también restaurar se puede deshacer.
+
+### 4. Añade overlays, subtítulos, audio y composición avanzada
+
+- **Overlays y anotaciones**: primero sube imágenes o clips en **Medios** (`#/media`, PNG/JPG/
+  WEBP/GIF o MP4/MOV/M4V/WEBM). En el editor, **Overlays y anotaciones → Overlay / Anotación**:
+  elige medio o forma (flecha, círculo, rectángulo, subrayado, resaltado), layout
+  (`fullscreen`, `pip`, `split_top`, `split_bottom`, `free`), animación y anclaje por tiempo
+  de origen o por palabras de la transcripción. Si un corte elimina todo su rango, el overlay
+  se marca como **huérfano** (no se borra): desactiva el corte, reancla o bórralo.
+- **Subtítulos y audio**: en **Subtítulos y audio**, activa **Subtítulos animados**, elige un
+  preset (Clásico/Caja/Impacto) o ajusta tamaño/posición/color/animación (`Palabra
+  resaltada`, `Pop`, `Bounce`, `Karaoke`, `Frase entera`). Puedes guardar estilos con nombre.
+  En la misma tarjeta activa EQ/compresor, reducción de ruido (`afftdn`), normalización a
+  −14 LUFS y música de fondo (subir archivo, volumen, ducking). La cadena de audio se aplica
+  al exportar; la preview suena con el proxy sin procesar.
+- **Composición avanzada**: marca de agua (elige una imagen de **Medios**), barra de progreso,
+  tarjeta de gancho al inicio (puedes copiar un gancho de las sugerencias IA con **Usar como
+  tarjeta**) y transición entre tramos (`Corte seco` o `Fundido a negro + audio`). Pulsa
+  **Guardar ajustes**; el reproductor en **Vista final** los muestra en vivo.
+
+### 5. Exporta el vídeo
+
+1. En la tarjeta **Exportar** pulsa **Exportar vídeo**. Si hay subtítulos activos necesitas una
+   transcripción; si no la hay, la app te avisa antes de empezar.
+2. El job pasa por `render` (Remotion), `audio` (FFmpeg) y `encode` (NVENC preferido hasta
+   CPU). Puedes **Pausar/Reanudar** o **Cancelar** sin dejar ficheros a medias.
+3. Al terminar aparece **Abrir MP4** y el archivo queda en `~/VideoStudio/exports/<id>.mp4`
+   (1080×1920, 30 fps, H.264 + AAC, `faststart`). La tarjeta muestra el historial de exports;
+   cada export guarda un snapshot de lo que se renderizó.
+
+### 6. Opcional: grabar, automatizar y usar IA
+
+- **Grabar** (`#/record`): activa cámara y micrófono, elige guion y teleprompter (con guiones
+  guardados en SQLite), graba con cuenta atrás de 3 s. Durante la grabación: `M` abre/cierra
+  una toma falsa y `N` deja una nota. Al detener se crean el vídeo, el proyecto y los
+  marcadores; en el editor puedes convertir un retake en corte desde la tarjeta **Marcadores**.
+- **Autoedición** (tarjeta en el editor): guarda una receta (quitar silencios con preset,
+  quitar muletillas, activar subtítulos y exportar al terminar) y pulsa **Autoeditar**. Es
+  determinista (no usa IA) y cada paso deja una versión restaurable.
+- **Carpeta vigilada** (`#/automations`): actívala y copia vídeos en `~/VideoStudio/watch/`.
+  La app espera a que el archivo esté estable, lo copia a la biblioteca (dedupe SHA-256),
+  prepara el proxy y crea el proyecto; el archivo original de `watch/` no se mueve ni se borra.
+  Está desactivada por defecto.
+- **IA** (`#/ai` y tarjeta **Sugerencias IA**): añade un proveedor OpenAI-compatible (Ollama o
+  llama.cpp en local recomendados; OpenRouter/opencode/custom también). Las claves se guardan
+  cifradas y solo se muestra `****abcd`. **Probar conexión** comprueba latencia, modelos y un
+  chat mínimo; el chat de prueba usa SSE y se puede cancelar. Para proveedores de Internet hay
+  que confirmar explícitamente antes de enviar contenido del proyecto. En el editor puedes
+  generar sugerencias de cortes, clips, gancho, traducción u overlays: se guardan como
+  propuestas y **nada se aplica solo**; aplica las que quieras y el resto descártalas.
+
+### 7. Parar y hacer copia de seguridad
+
+```bash
+make down      # para los contenedores (los datos de ~/VideoStudio se conservan)
+make backup    # copia consistente de la base de datos y metadatos en ~/VideoStudio/backups
+make up        # vuelve a arrancar
+```
+
+La guía de problemas habituales está más abajo y en
+[docs/troubleshooting.md](docs/troubleshooting.md).
 ## Comandos
 
 `make help` lista todos. Los más usados:
@@ -177,6 +290,24 @@ backups/  snapshots de la base
 
 Guía completa: [docs/troubleshooting.md](docs/troubleshooting.md). Arquitectura:
 [docs/architecture.md](docs/architecture.md).
+
+### No detecta silencios
+
+No es un fallo de la detección: el preset `Normal` considera silencio por debajo de
+**−35 dB** y, si la grabación tiene ruido de fondo (calle, ventilador, música…), el audio
+nunca baja de ese umbral. En la tarjeta **Silencios**, escribe un **Umbral** menos negativo
+(por ejemplo **−20** o **−25** dB) y pulsa **Detectar**; revisa los candidatos y aplica solo
+los que quieras. Puedes comprobarlo a mano con:
+
+```bash
+docker compose exec app ffmpeg -hide_banner -i /data/uploads/<videoId>/original.mp4 \
+  -vn -af volumedetect -f null -
+docker compose exec app ffmpeg -hide_banner -i /data/uploads/<videoId>/original.mp4 \
+  -vn -af silencedetect=noise=-20dB:d=0.45 -f null -
+```
+
+Si aun así no hay rangos, el vídeo puede no tener pausas reales o el umbral sigue siendo
+demasiado bajo; prueba con −15 dB. Más casos en [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ### NVENC falla dentro del contenedor
 

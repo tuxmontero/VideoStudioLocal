@@ -50,10 +50,10 @@ import {
   updateProject,
 } from '@/lib/api';
 
-const PRESETS: Array<{ value: SilencePreset; label: string; hint: string }> = [
-  { value: 'soft', label: 'Suave', hint: 'Corta solo silencios largos (−40 dB, 0,7 s)' },
-  { value: 'normal', label: 'Normal', hint: 'Equilibrado (−35 dB, 0,45 s)' },
-  { value: 'aggressive', label: 'Agresivo', hint: 'Recorta pausas cortas (−30 dB, 0,3 s)' },
+const PRESETS: Array<{ value: SilencePreset; label: string; hint: string; noiseDb: number }> = [
+  { value: 'soft', label: 'Suave', hint: 'Corta solo silencios largos (−40 dB, 0,7 s)', noiseDb: -40 },
+  { value: 'normal', label: 'Normal', hint: 'Equilibrado (−35 dB, 0,45 s)', noiseDb: -35 },
+  { value: 'aggressive', label: 'Agresivo', hint: 'Recorta pausas cortas (−30 dB, 0,3 s)', noiseDb: -30 },
 ];
 
 const REASON_LABELS: Record<EdlCutRecord['reason'], string> = {
@@ -149,6 +149,7 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
   const [inMs, setInMs] = useState(0);
   const [outMs, setOutMs] = useState(0);
   const [detectJobId, setDetectJobId] = useState<string | null>(null);
+  const [thresholdDb, setThresholdDb] = useState('');
   const [selectedRanges, setSelectedRanges] = useState<number[]>([]);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<'proxy' | 'final'>('proxy');
@@ -287,7 +288,12 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
   });
 
   const detect = useMutation({
-    mutationFn: () => detectSilences(projectId, detail?.silencePreset),
+    mutationFn: () =>
+      detectSilences(
+        projectId,
+        detail?.silencePreset,
+        thresholdDb.trim() !== '' ? Number(thresholdDb) : undefined,
+      ),
     onSuccess: (result) => {
       setDetectJobId(result.jobId);
       setMessage('Analizando el audio…');
@@ -611,10 +617,13 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">
               <CardTitle className="text-sm">Silencios</CardTitle>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={detail.silencePreset}
-                  onChange={(event) => setPreset.mutate(event.target.value as SilencePreset)}
+                  onChange={(event) => {
+                    setThresholdDb('');
+                    setPreset.mutate(event.target.value as SilencePreset);
+                  }}
                   aria-label="Preset de silencios"
                   className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
                 >
@@ -624,6 +633,22 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
                     </option>
                   ))}
                 </select>
+                <label className="flex items-center gap-1 text-muted-foreground">
+                  Umbral
+                  <input
+                    type="number"
+                    min={-60}
+                    max={-5}
+                    step={1}
+                    value={thresholdDb}
+                    onChange={(event) => setThresholdDb(event.target.value)}
+                    placeholder={`${PRESETS.find((preset) => preset.value === detail.silencePreset)?.noiseDb ?? -35}`}
+                    title="Umbral de silencio en dBFS. Vacío = el del preset. Si hay ruido de fondo, usa un valor menos negativo (p. ej. -20)."
+                    aria-label="Umbral de silencio en dB"
+                    className="w-16 rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                  />
+                  dB
+                </label>
                 <Button
                   size="sm"
                   disabled={detect.isPending || detectStatus === 'running' || detectStatus === 'queued'}
@@ -641,7 +666,8 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             <CardContent className="space-y-3">
               <p className="text-xs text-muted-foreground">
                 {PRESETS.find((preset) => preset.value === detail.silencePreset)?.hint}.
-                La detección solo propone: nada se corta hasta que lo apliques.
+                La detección solo propone: nada se corta hasta que lo apliques. Si hay ruido de
+                fondo y no detecta silencios, sube el umbral (p. ej. −25 o −20 dB).
               </p>
 
               {detectJobId && detectStatus && detectStatus !== 'done' ? (
@@ -668,6 +694,8 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
                     {latestDetection.meanVolumeDb !== null
                       ? `nivel medio ${latestDetection.meanVolumeDb.toFixed(1)} dB`
                       : 'nivel desconocido'}
+                    {' '}· umbral {latestDetection.params.noiseDb} dB · mínimo{' '}
+                    {(latestDetection.params.minDurationMs / 1000).toFixed(2)} s
                     {latestDetection.params.gainDb > 0
                       ? ` · análisis +${latestDetection.params.gainDb} dB`
                       : ''}
@@ -700,7 +728,8 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
                     </ul>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      No se encontraron silencios con este preset.
+                      No se encontraron silencios con este umbral. Si la grabación tiene ruido
+                  ambiente, prueba a subir el umbral (p. ej. −25 o −20 dB).
                     </p>
                   )}
                   <Button
