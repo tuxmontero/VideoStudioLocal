@@ -2,7 +2,7 @@
 # ============================================================================
 # Worker de transcripción: faster-whisper (CTranslate2) sobre CUDA + cuDNN 9.
 # ============================================================================
-FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04 AS base
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -25,6 +25,14 @@ RUN /opt/venv/bin/pip install --no-cache-dir .
 COPY services/whisper/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# --- Etapa de tests (sin GPU): make test-whisper ---------------------------
+FROM base AS test
+RUN /opt/venv/bin/pip install --no-cache-dir pytest
+COPY services/whisper/test ./test
+CMD ["/opt/venv/bin/pytest", "-q", "test"]
+
+# --- Runtime ----------------------------------------------------------------
+FROM base AS runtime
 EXPOSE 8000
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/entrypoint.sh"]

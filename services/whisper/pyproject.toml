@@ -11,6 +11,8 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.32",
   "faster-whisper>=1.1.0",
+  # PyAV 19 eliminó el argumento metadata_errors que faster-whisper 1.2 todavía pasa.
+  "av>=14,<19",
   "ctranslate2>=4.5.0",
   "pydantic>=2.9",
   "python-multipart>=0.0.12",

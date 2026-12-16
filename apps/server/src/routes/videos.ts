@@ -5,12 +5,16 @@ import {
   DeleteVideoBodySchema,
   MEDIA_EXTENSIONS,
   PrepareVideoResponseSchema,
+  TranscribeBodySchema,
+  TranscribeResponseSchema,
+  TranscriptSchema,
   VideoSchema,
 } from '@videostudio/shared';
 import type { Config } from '../config.js';
 import type { JobsRepo } from '../db/jobs.js';
 import { HttpError } from '../http-error.js';
 import type { JobRunner } from '../services/jobs.js';
+import type { TranscriptService } from '../services/transcripts.js';
 import type { VideoService } from '../services/videos.js';
 
 const ListQuerySchema = z.object({
@@ -24,12 +28,13 @@ const ListQuerySchema = z.object({
 interface VideoDeps {
   config: Config;
   videos: VideoService;
+  transcripts: TranscriptService;
   jobsRepo: JobsRepo;
   jobs: JobRunner;
 }
 
 export function registerVideoRoutes(app: FastifyInstance, deps: VideoDeps): void {
-  const { videos, jobsRepo, jobs } = deps;
+  const { videos, transcripts, jobsRepo, jobs } = deps;
 
   app.get('/api/videos', async (request) => {
     const query = ListQuerySchema.parse(request.query);
@@ -79,5 +84,39 @@ export function registerVideoRoutes(app: FastifyInstance, deps: VideoDeps): void
     return reply
       .code(202)
       .send(PrepareVideoResponseSchema.parse({ jobId: job.id, status: 'queued' }));
+  });
+
+  // --- Transcripción (F3) ---------------------------------------------------
+
+  app.post('/api/videos/:id/transcribe', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = TranscribeBodySchema.parse(request.body ?? {});
+    const video = videos.get(id);
+    if (!video) throw new HttpError(404, 'Vídeo no encontrado.');
+
+    if (jobsRepo.activeFor('transcribe', id)) {
+      throw new HttpError(409, 'Ya hay una transcripción en curso para este vídeo.');
+    }
+
+    const job = jobsRepo.insert({
+      id: randomUUID(),
+      type: 'transcribe',
+      videoId: id,
+      payloadJson: JSON.stringify({ videoId: id, language: body.language }),
+    });
+    jobs.notifyNewJob();
+    return reply
+      .code(202)
+      .send(TranscribeResponseSchema.parse({ jobId: job.id, status: 'queued' }));
+  });
+
+  app.get('/api/videos/:id/transcript', async (request) => {
+    const { id } = request.params as { id: string };
+    return TranscriptSchema.parse(transcripts.byVideo(id));
+  });
+
+  app.delete('/api/videos/:id/transcript', async (request) => {
+    const { id } = request.params as { id: string };
+    return transcripts.remove(id);
   });
 }

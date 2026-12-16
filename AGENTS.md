@@ -54,6 +54,7 @@ exports/ db/ watch/ backups/`.
 | `make check-gpu-cpu` | detección QSV/VAAPI/CPU sin reserva NVIDIA |
 | `make install` | `pnpm install` en el contenedor `toolbox` |
 | `make test` | tests de todos los paquetes |
+| `make test-whisper` | tests pytest del worker (imagen, sin GPU) |
 | `make typecheck` | tipos en todo el monorepo |
 | `make build` | compila shared, server y web |
 | `make backup` | snapshot SQLite + metadatos → `/data/backups` |
@@ -108,7 +109,7 @@ sin anotarlo en `docs/skills.md`.
 | F0 | monorepo, Docker, agentes, skills | ✅ entregada |
 | F1 | hardware + planificador + subida/proxies | ✅ entregada |
 | F2 | proyectos, EDL, silencios, jobs | ✅ entregada |
-| F3 | transcripción + edición por texto | pendiente |
+| F3 | transcripción + edición por texto | ✅ entregada |
 | F4 | audio, subtítulos, export | pendiente |
 | F4b | media + overlays | pendiente |
 | F5 | grabación + teleprompter | pendiente |

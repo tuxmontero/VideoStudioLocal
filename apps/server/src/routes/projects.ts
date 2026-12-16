@@ -4,6 +4,9 @@ import {
   BulkToggleCutsBodySchema,
   CreateCutBodySchema,
   CreateProjectBodySchema,
+  CutBatchResponseSchema,
+  CutFromFillersBodySchema,
+  CutFromTextBodySchema,
   JobAcceptedSchema,
   ProjectDetailSchema,
   ProjectListSchema,
@@ -84,6 +87,22 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectDeps): 
     const body = BulkToggleCutsBodySchema.parse(request.body);
     projects.bulkToggle(id, body.ids, body.enabled);
     return detailOf(projects, id);
+  });
+
+  // --- Cortes desde transcripción (F3) --------------------------------------
+
+  app.post('/api/projects/:id/cuts/from-text', async (request) => {
+    const { id } = request.params as { id: string };
+    const body = CutFromTextBodySchema.parse(request.body);
+    const result = projects.addCutFromText(id, body);
+    return CutBatchResponseSchema.parse(result);
+  });
+
+  app.post('/api/projects/:id/cuts/from-fillers', async (request) => {
+    const { id } = request.params as { id: string };
+    const body = CutFromFillersBodySchema.parse(request.body ?? {});
+    const result = projects.removeFillers(id, body);
+    return CutBatchResponseSchema.parse(result);
   });
 
   // --- Silencios -----------------------------------------------------------

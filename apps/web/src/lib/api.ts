@@ -3,6 +3,7 @@ import {
   JobListSchema,
   JobSchema,
   ProjectDetailSchema,
+  TranscriptSchema,
   VideoListSchema,
   VideoSchema,
   type HardwareState,
@@ -13,6 +14,7 @@ import {
   type ProjectVersion,
   type SilenceDetection,
   type SilencePreset,
+  type Transcript,
   type Video,
 } from '@videostudio/shared';
 
@@ -32,7 +34,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // respuesta sin JSON
     }
-    const error = new Error(message) as Error & { details?: Record<string, unknown> };
+    const error = new Error(message) as Error & {
+      status?: number;
+      details?: Record<string, unknown>;
+    };
+    error.status = response.status;
     error.details = details;
     throw error;
   }
@@ -278,6 +284,54 @@ export async function getJob(id: string): Promise<Job> {
 
 export async function pauseJob(id: string): Promise<{ status: string }> {
   return request(`/jobs/${encodeURIComponent(id)}/pause`, { method: 'POST' });
+}
+
+// --- Transcripción (F3) -----------------------------------------------------
+
+export async function transcribeVideo(
+  videoId: string,
+  language: 'es' | 'auto' = 'es',
+): Promise<{ jobId: string; status: string }> {
+  return request(`/videos/${encodeURIComponent(videoId)}/transcribe`, {
+    method: 'POST',
+    body: JSON.stringify({ language }),
+  });
+}
+
+/** Transcripción del vídeo, o `null` si todavía no existe (404). */
+export async function getTranscript(videoId: string): Promise<Transcript | null> {
+  try {
+    return TranscriptSchema.parse(await request(`/videos/${encodeURIComponent(videoId)}/transcript`));
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return null;
+    throw error;
+  }
+}
+
+export async function deleteTranscript(videoId: string): Promise<{ deleted: boolean }> {
+  return request(`/videos/${encodeURIComponent(videoId)}/transcript`, { method: 'DELETE' });
+}
+
+export async function cutFromText(
+  projectId: string,
+  body: { startIndex: number; endIndex: number; paddingMs?: number },
+): Promise<{ project: ProjectDetail; created: number; skipped: number }> {
+  const result = await request<{ project: ProjectDetail; created: number; skipped: number }>(
+    `/projects/${encodeURIComponent(projectId)}/cuts/from-text`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+  return { ...result, project: ProjectDetailSchema.parse(result.project) };
+}
+
+export async function cutFromFillers(
+  projectId: string,
+  body: { wordIndexes?: number[] } = {},
+): Promise<{ project: ProjectDetail; created: number; skipped: number }> {
+  const result = await request<{ project: ProjectDetail; created: number; skipped: number }>(
+    `/projects/${encodeURIComponent(projectId)}/cuts/from-fillers`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+  return { ...result, project: ProjectDetailSchema.parse(result.project) };
 }
 
 export async function resumeJob(id: string): Promise<{ status: string }> {

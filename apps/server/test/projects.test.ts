@@ -4,6 +4,7 @@ import { openDatabase, type Db } from '../src/db/client.js';
 import { createCutsRepo, type CutsRepo } from '../src/db/edl-cuts.js';
 import { createProjectsRepo, type ProjectsRepo } from '../src/db/projects.js';
 import { createSilencesRepo, type SilencesRepo } from '../src/db/silences.js';
+import { createTranscriptsRepo } from '../src/db/transcripts.js';
 import { createVersionsRepo, type VersionsRepo } from '../src/db/versions.js';
 import { createVideosRepo, type VideosRepo } from '../src/db/videos.js';
 import { runMigrations } from '../src/db/migrate.js';
@@ -61,6 +62,7 @@ const setup = (durationMs = 10_000): Fixture => {
     cuts,
     versions,
     silences,
+    transcripts: createTranscriptsRepo(db),
     videos,
     logger,
   });

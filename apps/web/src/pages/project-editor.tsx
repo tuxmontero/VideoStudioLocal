@@ -11,6 +11,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { EdlCutRecord, Job, ProjectDetail, SilencePreset } from '@videostudio/shared';
+import { TranscriptPanel } from '@/components/transcript-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -437,6 +438,16 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
               </div>
             </CardContent>
           </Card>
+
+          <TranscriptPanel
+            projectId={projectId}
+            videoId={detail.videoId}
+            cuts={detail.cuts}
+            currentMs={currentMs}
+            onSeek={seek}
+            onProjectUpdated={applyDetail}
+            onMessage={setMessage}
+          />
 
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">

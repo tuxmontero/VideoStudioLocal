@@ -147,3 +147,30 @@ otro navegador en `http://127.0.0.1:3000` o con `make dev`.
 
 Todo se publica solo en `127.0.0.1`. Cambia `APP_PORT` (y `WEB_PORT` en desarrollo) en
 `.env`; no edites `compose.yaml` para exponer en `0.0.0.0`.
+
+## La transcripción falla con `metadata_errors`
+
+`faster-whisper` 1.2 pasa `metadata_errors="ignore"` a `av.open`, argumento eliminado en
+PyAV 19. El `pyproject.toml` del worker fija `av>=14,<19`; si ves
+`open() got an unexpected keyword argument 'metadata_errors'`, reconstruye el worker:
+
+```bash
+docker compose build whisper && docker compose up -d whisper
+docker compose exec whisper /opt/venv/bin/pip show av   # debe ser < 19
+```
+
+## La transcripción termina con 0 palabras
+
+1. Si el audio no tiene voz (música, tono, silencio), `vad_filter` descarta los tramos y
+   el resultado válido es 0 palabras. Comprueba el nivel con
+   `ffmpeg -i original.mp4 -vn -af volumedetect -f null -`.
+2. El primer trabajo descarga el modelo `small` en el volumen de modelos (necesita red la
+   primera vez) y puede tardar más; los siguientes arrancan en segundos.
+3. Si el worker devuelve error, `make logs` muestra el detalle; el job queda en `error` y
+   no se guarda transcripción parcial.
+
+## Una transcripción no se puede pausar (409)
+
+Es intencionado: la transcripción es un flujo HTTP en streaming, no un proceso de FFmpeg.
+Pausar responde `409`; cancela el job si necesitas pararlo. Solo puede correr una
+transcripción a la vez para no competir por la VRAM de 4 GB.

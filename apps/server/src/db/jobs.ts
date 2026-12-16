@@ -45,6 +45,8 @@ export interface JobsRepo {
   list(options: JobListOptions): { data: Job[]; total: number };
   /** Jobs en `queued`, del más antiguo al más nuevo. */
   queued(limit?: number): Job[];
+  /** Job en queued/running/paused de ese tipo y vídeo, si existe. */
+  activeFor(type: JobType, videoId: string): Job | null;
   markRunning(id: string, lane: string | null): void;
   updateProgress(id: string, progress: number, stage: string | null): void;
   finish(
@@ -111,6 +113,17 @@ export function createJobsRepo(db: Db): JobsRepo {
           .prepare("SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT ?")
           .all(limit) as JobRow[]
       ).map(mapJob);
+    },
+
+    activeFor(type, videoId) {
+      const row = db
+        .prepare(
+          `SELECT * FROM jobs WHERE type = ? AND video_id = ?
+             AND status IN ('queued', 'running', 'paused')
+           ORDER BY created_at ASC LIMIT 1`,
+        )
+        .get(type, videoId) as JobRow | undefined;
+      return row ? mapJob(row) : null;
     },
 
     markRunning(id, lane) {

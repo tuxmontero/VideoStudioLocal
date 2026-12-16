@@ -45,6 +45,11 @@ export const VideoListSchema = z.object({
   pageSize: z.number().int().min(1),
 });
 
+export const TranscribeResponseSchema = z.object({
+  jobId: z.string().min(1),
+  status: z.literal('queued'),
+});
+
 export const PrepareVideoResponseSchema = z.object({
   jobId: z.string().min(1),
   status: z.literal('queued'),

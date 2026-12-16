@@ -45,6 +45,7 @@ services:
       FFMPEG_PATH: ${FFMPEG_PATH:-/usr/bin/ffmpeg}
       FFPROBE_PATH: ${FFPROBE_PATH:-/usr/bin/ffprobe}
       WHISPER_URL: ${WHISPER_URL:-http://whisper:8000}
+      WHISPER_TIMEOUT_MS: ${WHISPER_TIMEOUT_MS:-1800000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-8192}
       GPU_PROBE_PATH: ${GPU_PROBE_PATH:-/usr/local/bin/gpu-probe.sh}

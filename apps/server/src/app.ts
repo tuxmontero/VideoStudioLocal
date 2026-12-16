@@ -17,6 +17,7 @@ import { createHardwareRepo } from './db/hardware.js';
 import { createJobsRepo } from './db/jobs.js';
 import { createProjectsRepo } from './db/projects.js';
 import { createSilencesRepo } from './db/silences.js';
+import { createTranscriptsRepo } from './db/transcripts.js';
 import { createVersionsRepo } from './db/versions.js';
 import { createVideosRepo } from './db/videos.js';
 import { createFfprobe } from './media/ffprobe.js';
@@ -33,7 +34,10 @@ import { LaneScheduler } from './services/lane-scheduler.js';
 import { createPrepareVideoHandler } from './services/prepare-video.js';
 import { ProjectService } from './services/projects.js';
 import { createDetectSilenceHandler } from './services/silence.js';
+import { createTranscribeHandler } from './services/transcribe.js';
+import { TranscriptService } from './services/transcripts.js';
 import { VideoService } from './services/videos.js';
+import { WhisperClient } from './services/whisper-client.js';
 import { EventHub } from './ws/hub.js';
 
 export interface AppServices {
@@ -82,6 +86,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const cutsRepo = createCutsRepo(db);
   const versionsRepo = createVersionsRepo(db);
   const silencesRepo = createSilencesRepo(db);
+  const transcriptsRepo = createTranscriptsRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -106,7 +111,21 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     cuts: cutsRepo,
     versions: versionsRepo,
     silences: silencesRepo,
+    transcripts: transcriptsRepo,
     videos: videosRepo,
+    logger,
+  });
+  const transcripts = new TranscriptService({ transcripts: transcriptsRepo, videos: videosRepo });
+  const whisper = new WhisperClient({
+    baseUrl: config.WHISPER_URL,
+    timeoutMs: config.WHISPER_TIMEOUT_MS,
+    logger,
+  });
+  const transcribe = createTranscribeHandler({
+    jobsRepo,
+    videos: videosRepo,
+    transcripts: transcriptsRepo,
+    client: whisper,
     logger,
   });
   const detectSilence = createDetectSilenceHandler({
@@ -132,12 +151,29 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     repo: jobsRepo,
     hub,
     logger,
-    handlers: { prepare_video: prepareVideo, detect_silence: detectSilence },
-    // La detección solo decodifica audio: no reserva carril de encoder.
-    planStart: (job) =>
-      job.type === 'detect_silence'
-        ? { ok: true, decision: null }
-        : planEncoder(proxyRequest, hardware.capabilities(), hardware.lanes(), scheduler.snapshot()),
+    handlers: {
+      prepare_video: prepareVideo,
+      detect_silence: detectSilence,
+      transcribe,
+    },
+    // La detección solo decodifica audio y la transcripción es un flujo HTTP:
+    // ninguno reserva carril de encoder. Una sola transcripción a la vez (VRAM).
+    planStart: (job) => {
+      if (job.type === 'detect_silence') return { ok: true, decision: null };
+      if (job.type === 'transcribe') {
+        if (jobs.activeType('transcribe') > 0) {
+          return { ok: false, reason: 'lanes-busy', detail: 'Ya hay una transcripción en curso.' };
+        }
+        return { ok: true, decision: null };
+      }
+      return planEncoder(
+        proxyRequest,
+        hardware.capabilities(),
+        hardware.lanes(),
+        scheduler.snapshot(),
+      );
+    },
+    pausable: (job) => job.type !== 'transcribe',
     tryAcquire: (lane) => scheduler.tryAcquire(lane),
     maxConcurrent: () =>
       Math.max(
@@ -199,7 +235,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
 
   registerHealthRoute(app, { config, db, startedAt });
   registerHardwareRoutes(app, { hardware, logger });
-  registerVideoRoutes(app, { config, videos, jobsRepo, jobs });
+  registerVideoRoutes(app, { config, videos, transcripts, jobsRepo, jobs });
   registerProjectRoutes(app, { projects, jobsRepo, jobs });
   registerJobRoutes(app, { jobsRepo, jobs });
 

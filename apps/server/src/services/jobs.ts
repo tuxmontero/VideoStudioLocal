@@ -43,9 +43,12 @@ interface JobRunnerDeps {
   ) => { ok: true; decision: PlanDecision | null } | { ok: false; reason: string; detail: string };
   tryAcquire: (lane: EncoderLane) => (() => void) | null;
   maxConcurrent: () => number;
+  /** Por defecto todo se pausa; los flujos HTTP (transcripción) no. */
+  pausable?: (job: Job) => boolean;
 }
 
 interface RunningEntry {
+  type: JobType;
   controller: AbortController;
   release: () => void;
   paused: boolean;
@@ -112,11 +115,17 @@ export class JobRunner {
 
   /** running|queued → paused. */
   pause(id: string): PauseOutcome {
+    const job = this.deps.repo.byId(id);
+    if (!job) throw new HttpError(404, 'Job no encontrado.');
+    if (this.deps.pausable && !this.deps.pausable(job)) {
+      throw new HttpError(409, 'Este trabajo no se puede pausar; cancélalo si necesitas pararlo.');
+    }
+
     const entry = this.running.get(id);
     if (entry) {
       if (entry.paused) return { status: 'paused' };
       if (!this.deps.repo.pause(id)) {
-        throw new HttpError(409, `No se puede pausar un job en estado ${this.statusOf(id)}.`);
+        throw new HttpError(409, `No se puede pausar un job en estado ${job.status}.`);
       }
       entry.paused = true;
       entry.controls?.pause();
@@ -125,8 +134,6 @@ export class JobRunner {
       return { status: 'paused' };
     }
 
-    const job = this.deps.repo.byId(id);
-    if (!job) throw new HttpError(404, 'Job no encontrado.');
     if (job.status !== 'queued') {
       throw new HttpError(409, `No se puede pausar un job en estado ${job.status}.`);
     }
@@ -161,8 +168,13 @@ export class JobRunner {
     return { status: 'queued' };
   }
 
-  private statusOf(id: string): string {
-    return this.deps.repo.byId(id)?.status ?? 'desconocido';
+  /** Jobs de un tipo que están en marcha ahora mismo (gating de GPU). */
+  activeType(type: JobType): number {
+    let count = 0;
+    for (const entry of this.running.values()) {
+      if (entry.type === type) count += 1;
+    }
+    return count;
   }
 
   private broadcastState(id: string, type: string, status: string): void {
@@ -222,6 +234,7 @@ export class JobRunner {
 
     const controller = new AbortController();
     const entry: RunningEntry = {
+      type: job.type,
       controller,
       release: releaseOnce,
       paused: false,

@@ -12,7 +12,7 @@ EDL en SQLite y se pueden deshacer.
 
 ## Estado
 
-Fases **F0**, **F1** y **F2** entregadas:
+Fases **F0**, **F1**, **F2** y **F3** entregadas:
 
 - **F0** — monorepo, Docker completo, diagnóstico de host/GPU, agentes y skills.
 - **F1** — detección real de encoders (NVENC/QSV/VAAPI/CPU) con histórico, planificador de
@@ -21,12 +21,15 @@ Fases **F0**, **F1** y **F2** entregadas:
 - **F2** — proyectos con EDL no destructiva (cortes en source time), detección de silencios
   con presets que solo propone, historial de versiones restaurable, y pausa/reanudación de
   trabajos con `SIGSTOP`/`SIGCONT`.
+- **F3** — transcripción local con faster-whisper y timestamps por palabra en el worker GPU,
+  edición por texto (cortar selección y quitar muletillas) con versiones en el historial,
+  texto sincronizado con el proxy y buscador.
 
 Hardware validado en este equipo: RTX 500 Ada con NVENC (H.264/H.265 + decodificación CUDA),
 VAAPI en la iGPU Intel y CPU. QSV no arranca con esta combinación driver/kernel y el
 planificador cae a VAAPI; es esperado.
 
-Las fases F3–F7 están descritas en `AGENTS.md`.
+Las fases F4–F7 están descritas en `AGENTS.md`.
 
 ## Requisitos del host
 
@@ -119,6 +122,7 @@ make typecheck
 | `make backup` | snapshot consistente de la base + metadatos |
 | `make clean-temp` | limpiar temporales y proxies huérfanos |
 | `make agents-sync` / `make agents-check` | adaptadores de agentes |
+| `make test-whisper` | tests pytest del worker de transcripción (etapa test, sin GPU) |
 | `make skills-update` | actualizar skills vendorizadas |
 
 Ollama es opcional: `docker compose --profile ollama up -d ollama`.

@@ -44,7 +44,8 @@ transcripción, jobs, presets, exports, markers, proveedores de IA) se implement
 fase. F0 crea `settings` y `__migrations`; F1 añade `hardware_probes`,
 `hardware_encoders`, `encoder_lanes`, `videos`, `video_derivatives` y `jobs`;
 F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y amplía
-`jobs` con el estado `paused` y `paused_at`.
+`jobs` con el estado `paused` y `paused_at`; F3 añade `transcripts` y
+`transcript_words` (índice de palabras en source time y marca de muletilla).
 
 ## Pipeline de F1
 
@@ -93,6 +94,42 @@ detect_silence (job) ──▶ volumedetect ──▶ silencedetect ──▶ si
 - **Pausa**: `SIGSTOP` al grupo de procesos congela FFmpeg; `SIGCONT` lo reanuda. Un job
   pausado que sobrevive a un reinicio se marca `interrupted`.
 
+## Pipeline de F3
+
+```
+original (uploads/<id>/original.mp4)
+        │  POST /v1/transcribe  { path, language }  (NDJSON en streaming)
+        ▼
+worker whisper ── modelo small + int8_float16 (CUDA) ── word_timestamps
+        │  {"type":"progress"} por segmento · {"type":"result"} al final
+        ▼
+job transcribe ──▶ transcripts + transcript_words (transacción, reemplaza)
+        │
+        ├─ selección de palabras ──selectionToRange()──▶ corte text_selection
+        └─ muletillas marcadas ──mergeFillerRanges()────▶ cortes filler
+```
+
+- **Un job HTTP en streaming**, no asíncrono en el worker: el servidor lee NDJSON
+  con `fetch`, valida cada evento con zod y actualiza el progreso del job. Cancelar
+  corta la petición y el worker deja de iterar segmentos; no queda transcripción a
+  medias. Si se cancela una re-transcripción, la anterior sigue intacta.
+- **Una transcripción por vídeo**: `transcripts.video_id` es `UNIQUE`; guardar
+  reemplaza cabecera y palabras en una transacción. Los cortes referencian tiempo,
+  no palabras, así que re-transcribir no los toca.
+- **Pausa no disponible**: un flujo HTTP no se congela como FFmpeg; `pause` responde
+  409 y la UI ofrece cancelar. Solo puede correr una transcripción a la vez (VRAM).
+- **Muletillas al guardar**: `annotateFillers()` normaliza (minúsculas, sin tildes
+  ni puntuación) y marca `is_filler`; quitar muletillas es siempre una acción
+  explícita. Los cortes `filler` agrupan muletillas separadas por ≤250 ms y omiten
+  rangos ya cubiertos por cortes activos.
+- **Corte por texto**: `selectionToRange()` abarca las palabras elegidas con padding
+  (80 ms por defecto) acotado a las palabras vecinas; rechaza índices inválidos y
+  selecciones menores que `MIN_CUT_MS`. Repetir la misma selección devuelve
+  `created: 0, skipped: 1`.
+- **PyAV fijado a `<19`**: faster-whisper 1.2 todavía pasa `metadata_errors` a
+  `av.open`, argumento que PyAV 19 eliminó. El worker decodifica el original
+  directamente con PyAV sin WAV intermedio. Un original sin pista de audio devuelve
+  un resultado válido con 0 palabras, no un error.
 ## API y eventos
 
 | Ruta | Uso |
@@ -116,6 +153,10 @@ detect_silence (job) ──▶ volumedetect ──▶ silencedetect ──▶ si
 | `GET /api/projects/:id/silences` | últimas detecciones con rangos y nivel medio |
 | `POST /api/projects/:id/silences/:detectionId/apply` | convierte los rangos elegidos en cortes |
 | `GET /api/projects/:id/versions` · `POST .../versions/:versionId/restore` | historial y restauración |
+| `POST /api/videos/:id/transcribe` | encola `transcribe` (202); 409 si ya hay una en curso |
+| `GET /api/videos/:id/transcript` · `DELETE .../transcript` | transcripción con palabras y frases; borrar no toca cortes |
+| `POST /api/projects/:id/cuts/from-text` | selección inclusiva de palabras → corte `text_selection` |
+| `POST /api/projects/:id/cuts/from-fillers` | muletillas (todas o `wordIndexes`) → cortes `filler` agrupados |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
@@ -129,7 +170,8 @@ SWR ni fetch suelto en componentes.
   reescriben segmentos.
 - **Todo en source time**: el tiempo de salida se calcula y se usa solo para pintar.
 - **Jobs en SQLite**: progreso real con `-progress pipe:1`; pausa/cancelación por grupo
-  de procesos y estado `interrupted` al reiniciar.
+  de procesos y estado `interrupted` al reiniciar. La transcripción es la excepción a
+  la pausa: es un flujo HTTP cancelable, no un proceso congelable.
 - **Carriles**: NVENC 2 · QSV 1 · VAAPI 1 · CPU 1. Los exports finales prefieren NVENC.
 - **IA local primero**: proveedores OpenAI-compatible, claves cifradas y aprobación
   humana obligatoria para aplicar sugerencias.
@@ -140,6 +182,8 @@ SWR ni fetch suelto en componentes.
 |---|---|
 | reglas y comandos | `AGENTS.md` |
 | EDL y timeline | `packages/shared/src/edl/timeline.ts` |
+| muletillas, frases y selección de texto | `packages/shared/src/transcript/` |
+| cliente NDJSON y job de transcripción | `apps/server/src/services/whisper-client.ts`, `transcribe.ts` |
 | API y eventos | `apps/server/src/app.ts`, `routes/`, `ws/` |
 | panel | `apps/web/src/pages/`, `components/ui/` |
 | composición 9:16 | `packages/remotion/src/` |

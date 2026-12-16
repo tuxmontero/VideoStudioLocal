@@ -10,7 +10,7 @@ TOOLBOX := $(COMPOSE) --profile tools run --rm toolbox
 
 .PHONY: help bootstrap host-check up dev down logs ps install test typecheck build \
         check-gpu check-gpu-cpu backup agents-sync agents-check skills-update toolbox-shell \
-        shell db-shell clean clean-temp migrate
+        shell db-shell clean clean-temp migrate test-whisper
 
 help: ## Muestra esta ayuda
 	@grep -hE '^[a-zA-Z_.-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -49,6 +49,10 @@ install: ## Instala dependencias (pnpm, dentro del contenedor toolbox)
 
 test: ## Ejecuta los tests (compila shared primero)
 	$(TOOLBOX) "pnpm test"
+
+test-whisper: ## Tests del worker de transcripción (pytest, sin GPU)
+	docker build -f services/whisper/Dockerfile --target test -t videostudio/whisper:test .
+	docker run --rm videostudio/whisper:test
 
 typecheck: ## Comprueba tipos (compila shared primero)
 	$(TOOLBOX) "pnpm typecheck"

@@ -3,6 +3,8 @@ import type { Logger } from 'pino';
 import {
   MIN_CUT_MS,
   deriveTimeline,
+  mergeFillerRanges,
+  selectionToRange,
   type CutReason,
   type EdlCutRecord,
   type Project,
@@ -17,6 +19,7 @@ import type { Db } from '../db/client.js';
 import type { CutsRepo } from '../db/edl-cuts.js';
 import type { ProjectsRepo } from '../db/projects.js';
 import type { SilencesRepo } from '../db/silences.js';
+import type { TranscriptsRepo } from '../db/transcripts.js';
 import type { VersionsRepo } from '../db/versions.js';
 import type { VideosRepo } from '../db/videos.js';
 import { HttpError } from '../http-error.js';
@@ -27,6 +30,7 @@ interface ProjectServiceDeps {
   cuts: CutsRepo;
   versions: VersionsRepo;
   silences: SilencesRepo;
+  transcripts: TranscriptsRepo;
   videos: VideosRepo;
   logger: Logger;
 }
@@ -273,6 +277,156 @@ export class ProjectService {
     return this.detail(id);
   }
 
+  /**
+   * Corte a partir de una selección de palabras de la transcripción.
+   * El padding se acota a las palabras vecinas para no comerse el habla de al lado.
+   */
+  addCutFromText(
+    id: string,
+    input: { startIndex: number; endIndex: number; paddingMs?: number },
+  ): { project: ProjectDetail; created: number; skipped: number } {
+    const project = this.requireProject(id);
+    const duration = this.durationOf(id);
+    const transcript = this.requireTranscript(project.videoId);
+    const words = this.deps.transcripts.words(project.videoId);
+    const paddingMs = input.paddingMs ?? 80;
+
+    const range = selectionToRange(words, input.startIndex, input.endIndex, {
+      paddingMs,
+      sourceDurationMs: duration,
+    });
+    if (!range) {
+      throw new HttpError(
+        400,
+        'Selección fuera de la transcripción o demasiado corta para cortarla.',
+      );
+    }
+    this.validateRange(duration, range.sourceInMs, range.sourceOutMs);
+
+    const payload = {
+      origin: 'text',
+      transcriptId: transcript.id,
+      startIndex: input.startIndex,
+      endIndex: input.endIndex,
+      paddingMs,
+    };
+    const existing = this.deps.cuts.list(id);
+    const duplicate = existing.find((cut) => {
+      if (cut.reason !== 'text_selection') return false;
+      const stored = cut.payload as { startIndex?: number; endIndex?: number } | null;
+      return stored?.startIndex === input.startIndex && stored?.endIndex === input.endIndex;
+    });
+    if (duplicate) {
+      return { project: this.detail(id), created: 0, skipped: 1 };
+    }
+
+    this.deps.db.transaction(() => {
+      this.deps.cuts.insert({
+        id: randomUUID(),
+        projectId: id,
+        sourceInMs: range.sourceInMs,
+        sourceOutMs: range.sourceOutMs,
+        enabled: true,
+        reason: 'text_selection',
+        payload,
+      });
+      this.deps.projects.touch(id);
+      this.snapshot(id, 'corte por texto');
+    })();
+
+    this.deps.logger.info(
+      { projectId: id, words: input.endIndex - input.startIndex + 1 },
+      'corte por texto añadido',
+    );
+    return { project: this.detail(id), created: 1, skipped: 0 };
+  }
+
+  /**
+   * Quita muletillas marcadas en la transcripción. Sin `wordIndexes` usa todas;
+   * las que ya estén cubiertas por un corte activo se omiten.
+   */
+  removeFillers(
+    id: string,
+    input: { wordIndexes?: number[] },
+  ): { project: ProjectDetail; created: number; skipped: number } {
+    const project = this.requireProject(id);
+    const duration = this.durationOf(id);
+    const transcript = this.requireTranscript(project.videoId);
+    const words = this.deps.transcripts.words(project.videoId);
+
+    let selected: Set<number> | null = null;
+    if (input.wordIndexes?.length) {
+      selected = new Set(input.wordIndexes);
+      for (const index of selected) {
+        const word = words[index];
+        if (!word) throw new HttpError(400, `La palabra ${index} no existe en la transcripción.`);
+        if (!word.isFiller) {
+          throw new HttpError(400, `La palabra ${index} no está marcada como muletilla.`);
+        }
+      }
+    }
+
+    const flagged = words.map((word) => ({
+      word: word.word,
+      startMs: word.startMs,
+      endMs: word.endMs,
+      isFiller: word.isFiller && (selected === null || selected.has(word.idx)),
+    }));
+    let ranges = mergeFillerRanges(flagged).map((range) => ({
+      sourceInMs: range.sourceInMs,
+      sourceOutMs: Math.min(range.sourceOutMs, duration),
+      startIndex: range.startIndex,
+      endIndex: range.endIndex,
+    }));
+
+    const existing = this.deps.cuts.list(id).filter((cut) => cut.enabled);
+    const covers = (
+      cut: { sourceInMs: number; sourceOutMs: number },
+      range: { sourceInMs: number; sourceOutMs: number },
+    ): boolean => cut.sourceInMs <= range.sourceInMs && cut.sourceOutMs >= range.sourceOutMs;
+
+    const kept: typeof ranges = [];
+    let skipped = 0;
+    for (const range of ranges) {
+      if (existing.some((cut) => covers(cut, range)) || kept.some((cut) => covers(cut, range))) {
+        skipped += 1;
+      } else {
+        kept.push(range);
+      }
+    }
+    ranges = kept;
+    if (ranges.length) {
+      this.deps.db.transaction(() => {
+        this.deps.cuts.insertMany(
+          ranges.map((range) => ({
+            id: randomUUID(),
+            projectId: id,
+            sourceInMs: range.sourceInMs,
+            sourceOutMs: range.sourceOutMs,
+            enabled: true,
+            reason: 'filler' as const,
+            payload: {
+              origin: 'fillers',
+              transcriptId: transcript.id,
+              startIndex: range.startIndex,
+              endIndex: range.endIndex,
+            },
+          })),
+        );
+        this.deps.projects.touch(id);
+        this.snapshot(id, `muletillas: ${ranges.length}`);
+      })();
+    } else if (!skipped) {
+      throw new HttpError(400, 'No hay muletillas que cortar en esta transcripción.');
+    }
+
+    this.deps.logger.info(
+      { projectId: id, created: ranges.length, skipped },
+      'muletillas convertidas en cortes',
+    );
+    return { project: this.detail(id), created: ranges.length, skipped };
+  }
+
   versions(id: string): ProjectVersion[] {
     this.requireProject(id);
     return this.deps.versions.list(id);
@@ -332,6 +486,14 @@ export class ProjectService {
     const project = this.deps.projects.byId(id);
     if (!project) throw new HttpError(404, 'Proyecto no encontrado.');
     return project;
+  }
+
+  private requireTranscript(videoId: string): { id: string } {
+    const transcript = this.deps.transcripts.byVideo(videoId);
+    if (!transcript) {
+      throw new HttpError(404, 'Ese vídeo todavía no tiene transcripción.');
+    }
+    return transcript;
   }
 
   private requireCut(id: string, cutId: string): EdlCutRecord {

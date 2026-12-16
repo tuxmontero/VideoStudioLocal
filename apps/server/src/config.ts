@@ -41,6 +41,8 @@ export const ConfigSchema = z.object({
       })
       .default('http://whisper:8000'),
   ),
+  /** Tiempo máximo de una transcripción (streaming NDJSON). */
+  WHISPER_TIMEOUT_MS: int(1_800_000, 10_000, 7_200_000),
   LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(LOG_LEVELS).default('info')),
   /** Límite de subida en MB (multipart, en streaming). */
   MAX_UPLOAD_MB: int(8192, 1, 65536),
