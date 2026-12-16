@@ -18,6 +18,7 @@ import {
 } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   createOverlay,
   deleteOverlay,
@@ -63,6 +64,8 @@ interface OverlayPanelProps {
   currentMs: number;
   onProjectUpdated: (detail: ProjectDetail) => void;
   onMessage: (message: string) => void;
+  step?: string;
+  optional?: boolean;
 }
 
 interface DraftState {
@@ -106,6 +109,8 @@ export function OverlayPanel({
   currentMs,
   onProjectUpdated,
   onMessage,
+  step,
+  optional = false,
 }: OverlayPanelProps) {
   const [draft, setDraft] = useState<DraftState>(() => initialDraft(currentMs));
   const [formOpen, setFormOpen] = useState(false);
@@ -281,7 +286,12 @@ export function OverlayPanel({
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <Layers className="h-4 w-4" /> Overlays y anotaciones ({detail.overlays.length})
+          <Layers className="h-4 w-4" />
+          <StepBadge
+            step={step}
+            label={`Overlays y anotaciones (${detail.overlays.length})`}
+            optional={optional}
+          />
         </CardTitle>
         <div className="flex items-center gap-1.5">
           <Button size="sm" variant="outline" onClick={() => startCreate('media')}>

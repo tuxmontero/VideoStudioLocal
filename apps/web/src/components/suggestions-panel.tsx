@@ -14,6 +14,7 @@ import {
 } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   applySuggestion,
   createSuggestion,
@@ -289,6 +290,8 @@ function SuggestionCard({
 }
 
 interface SuggestionsPanelProps {
+  step?: string;
+  optional?: boolean;
   projectId: string;
   detail: ProjectDetail;
   onProjectUpdated: (detail: ProjectDetail) => void;
@@ -300,6 +303,8 @@ export function SuggestionsPanel({
   detail,
   onProjectUpdated,
   onMessage,
+  step,
+  optional = false,
 }: SuggestionsPanelProps) {
   const queryClient = useQueryClient();
   const [providerId, setProviderId] = useState('');
@@ -452,7 +457,8 @@ export function SuggestionsPanel({
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <Sparkles className="h-4 w-4" /> Sugerencias IA ({list.length})
+          <Sparkles className="h-4 w-4" />
+          <StepBadge step={step} label={`Sugerencias IA (${list.length})`} optional={optional} />
         </CardTitle>
         <Button size="sm" variant="outline" onClick={() => (window.location.hash = '#/ai')}>
           <Bot className="h-3.5 w-3.5" /> Proveedores

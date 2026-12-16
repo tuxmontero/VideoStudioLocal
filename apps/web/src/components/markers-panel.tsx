@@ -3,6 +3,7 @@ import { Bookmark, Plus, Scissors, Trash2 } from 'lucide-react';
 import type { Marker, ProjectDetail } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   createMarker,
   cutFromMarker,
@@ -32,6 +33,8 @@ interface MarkersPanelProps {
   onSeek: (sourceMs: number) => void;
   onProjectUpdated: (detail: ProjectDetail) => void;
   onMessage: (message: string) => void;
+  step?: string;
+  optional?: boolean;
 }
 
 export function MarkersPanel({
@@ -41,6 +44,8 @@ export function MarkersPanel({
   onSeek,
   onProjectUpdated,
   onMessage,
+  step,
+  optional = false,
 }: MarkersPanelProps) {
   const queryClient = useQueryClient();
   const markers = useQuery({
@@ -109,7 +114,8 @@ export function MarkersPanel({
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <Bookmark className="h-4 w-4" /> Marcadores ({list.length})
+          <Bookmark className="h-4 w-4" />
+          <StepBadge step={step} label={`Marcadores (${list.length})`} optional={optional} />
         </CardTitle>
         <Button size="sm" variant="outline" disabled={addNote.isPending} onClick={() => addNote.mutate()}>
           <Plus className="h-3.5 w-3.5" /> Nota en esta posición

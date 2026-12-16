@@ -4,6 +4,7 @@ import { Check, Loader2, Pencil, Search, Sparkles, Trash2, Type, X } from 'lucid
 import type { EdlCutRecord, Job, ProjectDetail, TranscriptWord } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   cancelJob,
   cutFromFillers,
@@ -40,6 +41,8 @@ interface TranscriptPanelProps {
   onSeek: (sourceMs: number) => void;
   onProjectUpdated: (detail: ProjectDetail) => void;
   onMessage: (message: string) => void;
+  step?: string;
+  optional?: boolean;
 }
 
 export function TranscriptPanel({
@@ -50,6 +53,8 @@ export function TranscriptPanel({
   onSeek,
   onProjectUpdated,
   onMessage,
+  step,
+  optional = false,
 }: TranscriptPanelProps) {
   const queryClient = useQueryClient();
   const [language, setLanguage] = useState<'es' | 'auto'>('es');
@@ -222,7 +227,9 @@ export function TranscriptPanel({
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-sm">Transcripción</CardTitle>
+        <CardTitle className="text-sm">
+          <StepBadge step={step} label="Transcripción" optional={optional} />
+        </CardTitle>
         <div className="flex items-center gap-2">
           <select
             value={language}

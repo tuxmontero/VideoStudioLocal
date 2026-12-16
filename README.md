@@ -156,7 +156,14 @@ EDL del proyecto y puedes volver atrás desde el historial.
 
 ### 3. Edita los cortes
 
-En el editor tienes a la izquierda el reproductor (con el proxy) y la línea de tiempo:
+El editor sigue un flujo guiado de 10 pasos numerados en la columna derecha:
+1 Línea de tiempo → 2 Transcripción (opcional) → 3 Silencios (opcional) → 4 Marcadores
+(opcional) → 5 Sugerencias IA (opcional) → 6 Cortes → 7 Overlays (opcional) →
+8 Subtítulos y audio → 9 Autoedición (opcional) → 10 Exportar. Las tarjetas opcionales
+llevan la etiqueta «Opcional» y **Exportar** queda siempre al final; el **Historial de
+versiones** está justo antes para poder restaurar antes de exportar.
+
+A la izquierda tienes el reproductor (con el proxy) y la línea de tiempo:
 verde = tramos conservados, rojo = cortes. Los botones **Proxy** / **Vista final** cambian
 entre ver el proxy original y ver la composición final con subtítulos, overlays y branding.
 

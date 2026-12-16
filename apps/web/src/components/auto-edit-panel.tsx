@@ -9,6 +9,7 @@ import {
 } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   cancelJob,
   getAutomationConfig,
@@ -38,6 +39,8 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 interface AutoEditPanelProps {
+  step?: string;
+  optional?: boolean;
   projectId: string;
   hasTranscript: boolean;
   onMessage: (message: string) => void;
@@ -49,6 +52,8 @@ export function AutoEditPanel({
   hasTranscript,
   onMessage,
   onCompleted,
+  step,
+  optional = false,
 }: AutoEditPanelProps) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<AutoEditConfig>({ ...DEFAULT_AUTO_EDIT_CONFIG });
@@ -126,7 +131,8 @@ export function AutoEditPanel({
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <Wand2 className="h-4 w-4" /> Autoedición
+          <Wand2 className="h-4 w-4" />
+          <StepBadge step={step} label="Autoedición" optional={optional} />
         </CardTitle>
         <Button
           size="sm"

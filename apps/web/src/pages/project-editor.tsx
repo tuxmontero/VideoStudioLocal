@@ -29,6 +29,7 @@ import { SuggestionsPanel } from '@/components/suggestions-panel';
 import { TranscriptPanel } from '@/components/transcript-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   addCut,
   applySilence,
@@ -551,9 +552,17 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
         </Card>
 
         <div className="flex min-w-0 flex-col gap-5">
+          <p className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+            Sigue los pasos en orden. Las tarjetas marcadas como{' '}
+            <span className="font-medium text-warn">Opcional</span> puedes saltarlas;{' '}
+            <span className="font-medium text-foreground">Exportar</span> es el último paso.
+          </p>
+
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-sm">Línea de tiempo</CardTitle>
+              <CardTitle className="text-sm">
+                <StepBadge step="Paso 1" label="Línea de tiempo" />
+              </CardTitle>
               <span className="text-xs text-muted-foreground">
                 {formatTime(currentMs)} · verde conservado, rojo cortado
               </span>
@@ -612,11 +621,15 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             onSeek={seek}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
+            step="Paso 2"
+            optional
           />
 
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-sm">Silencios</CardTitle>
+              <CardTitle className="text-sm">
+                <StepBadge step="Paso 3" label="Silencios" optional />
+              </CardTitle>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={detail.silencePreset}
@@ -755,15 +768,6 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             </CardContent>
           </Card>
 
-          <OverlayPanel
-            projectId={projectId}
-            videoId={detail.videoId}
-            detail={detail}
-            currentMs={currentMs}
-            onProjectUpdated={applyDetail}
-            onMessage={setMessage}
-          />
-
           <MarkersPanel
             projectId={projectId}
             videoId={detail.videoId}
@@ -771,6 +775,8 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             onSeek={seek}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
+            step="Paso 4"
+            optional
           />
 
           <SuggestionsPanel
@@ -778,11 +784,15 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             detail={detail}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
+            step="Paso 5"
+            optional
           />
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Cortes ({detail.cuts.length})</CardTitle>
+              <CardTitle className="text-sm">
+                <StepBadge step="Paso 6" label={`Cortes (${detail.cuts.length})`} />
+              </CardTitle>
             </CardHeader>
             <CardContent className="space-y-1">
               {!detail.cuts.length ? (
@@ -843,19 +853,34 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             </CardContent>
           </Card>
 
+          <OverlayPanel
+            projectId={projectId}
+            videoId={detail.videoId}
+            detail={detail}
+            currentMs={currentMs}
+            onProjectUpdated={applyDetail}
+            onMessage={setMessage}
+            step="Paso 7"
+            optional
+          />
+
           <ExportPanel
             projectId={projectId}
             videoId={detail.videoId}
             detail={detail}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
-          />
-
-          <AutoEditPanel
-            projectId={projectId}
-            hasTranscript={Boolean(transcript.data?.wordCount)}
-            onMessage={setMessage}
-            onCompleted={() => {
+            stepStyle="Paso 8"
+            stepExport="Paso 10"
+            beforeExport={
+              <>
+              <AutoEditPanel
+                projectId={projectId}
+                hasTranscript={Boolean(transcript.data?.wordCount)}
+                step="Paso 9"
+                optional
+                onMessage={setMessage}
+                onCompleted={() => {
               void queryClient.invalidateQueries({ queryKey: ['project', projectId] });
               void queryClient.invalidateQueries({ queryKey: ['versions', projectId] });
               void queryClient.invalidateQueries({ queryKey: ['output', projectId] });
@@ -866,8 +891,12 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
 
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-sm">Historial</CardTitle>
-              <Scissors className="h-4 w-4 text-muted-foreground" />
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Scissors className="h-4 w-4 text-muted-foreground" /> Historial de versiones
+              </CardTitle>
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                Referencia
+              </span>
             </CardHeader>
             <CardContent className="space-y-1">
               {!versions.data?.length ? (
@@ -898,6 +927,10 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
               )}
             </CardContent>
           </Card>
+              </>
+            }
+          />
+
         </div>
       </div>
     </main>

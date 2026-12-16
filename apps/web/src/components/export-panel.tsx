@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Download,
@@ -26,6 +26,7 @@ import {
 } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StepBadge } from '@/components/ui/step-badge';
 import {
   cancelJob,
   createExport,
@@ -64,6 +65,10 @@ interface ExportPanelProps {
   detail: ProjectDetail;
   onProjectUpdated: (detail: ProjectDetail) => void;
   onMessage: (message: string) => void;
+  stepStyle?: string;
+  stepExport?: string;
+  /** Contenido opcional entre «Subtítulos y audio» y el último paso «Exportar». */
+  beforeExport?: ReactNode;
 }
 
 export function ExportPanel({
@@ -71,6 +76,9 @@ export function ExportPanel({
   videoId,
   onProjectUpdated,
   onMessage,
+  stepStyle = 'Paso 8',
+  stepExport = 'Paso 10',
+  beforeExport,
 }: ExportPanelProps) {
   const queryClient = useQueryClient();
   const [enabled, setEnabled] = useState(false);
@@ -242,7 +250,9 @@ export function ExportPanel({
     <div className="flex flex-col gap-5">
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-sm">Subtítulos y audio</CardTitle>
+          <CardTitle className="text-sm">
+            <StepBadge step={stepStyle} label="Subtítulos y audio" />
+          </CardTitle>
           <Button
             size="sm"
             variant="outline"
@@ -1031,9 +1041,13 @@ export function ExportPanel({
         </CardContent>
       </Card>
 
+      {beforeExport}
+
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-sm">Exportar</CardTitle>
+          <CardTitle className="text-sm">
+            <StepBadge step={stepExport} label="Exportar" />
+          </CardTitle>
           <Button
             size="sm"
             disabled={startExport.isPending || Boolean(activeExport)}
@@ -1049,7 +1063,8 @@ export function ExportPanel({
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
           <p className="text-muted-foreground">
-            1080×1920 · 30 fps · H.264/AAC · NVENC preferido · se guarda en exports/.
+            Último paso: 1080×1920 · 30 fps · H.264/AAC · NVENC preferido · se guarda en
+            exports/.
           </p>
 
           {activeExport ? (
