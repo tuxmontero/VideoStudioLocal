@@ -41,13 +41,48 @@ SQLite en `${DATA_DIR}/db/videostudio.db` con WAL. Las migraciones son SQL plano
 
 El esquema completo (settings, hardware, videos, media, projects, EDL y versiones,
 transcripción, jobs, presets, exports, markers, proveedores de IA) se implementa fase a
-fase; F0 solo crea `settings` y `__migrations`.
+fase. F0 crea `settings` y `__migrations`; F1 añade `hardware_probes`,
+`hardware_encoders`, `encoder_lanes`, `videos`, `video_derivatives` y `jobs`.
+
+## Pipeline de F1
+
+```
+subida ──▶ temp/<id>.part ──SHA-256──▶ uploads/<id>/original.<ext> (0444)
+                                             │
+                        ffprobe (duración, tamaño, fps, códecs, rotación)
+                                             │
+                       prepare_video (job) ──┤
+                                             ├─ proxy.mp4     720x1280 · carril del planificador
+                                             ├─ thumb.jpg     1 fotograma al 10 %
+                                             └─ waveform.png  showwavespic 1600x240
+```
+
+- **Original inmutable**: se escribe una vez y se marca `0444`; la app nunca lo abre en
+  escritura. Todo lo demás son derivados regenerables en `proxies/<id>/`.
+- **Deduplicado**: si el hash ya está en la biblioteca se responde `409` con el `videoId`
+  existente y no se duplica el fichero.
+- **Carriles**: `planEncoder` es una función pura (`capacidades × carriles × ocupación`)
+  que devuelve encoder, nodo y argumentos. `LaneScheduler` reserva el hueco en el mismo
+  tick, sin `await` entre decidir y reservar. Proxies: `qsv → vaapi → cpu`; exports:
+  `nvenc → qsv → vaapi → cpu`.
+- **Cancelación**: `FfmpegRunner` arranca FFmpeg `detached` y mata el **grupo** con
+  `SIGTERM` y `SIGKILL` a los 3 s; el handler borra los ficheros a medias.
 
 ## API y eventos
 
 | Ruta | Uso |
 |---|---|
 | `GET /api/health` | contrato compartido con la UI; comprueba BD, FFmpeg, datos y whisper |
+| `GET /api/hardware` | último sondeo, carriles y ocupación en vivo |
+| `POST /api/hardware/probe` | lanza un sondeo real (202; el resultado llega por WS) |
+| `PATCH /api/hardware/lanes` | concurrencia y habilitado por carril |
+| `GET /api/videos` · `GET /api/videos/:id` | biblioteca paginada con derivados |
+| `POST /api/videos` | subida multipart en streaming; 409 si el SHA-256 ya existe |
+| `DELETE /api/videos/:id` | quita de la biblioteca; el original solo se borra con `purgeOriginal` |
+| `POST /api/videos/:id/prepare` | encola proxy + miniatura + waveform |
+| `GET /api/jobs` · `GET /api/jobs/:id` | cola con estado, carril y progreso |
+| `POST /api/jobs/:id/cancel` | `cancelling` si corre, `cancelled` si aún estaba en cola |
+| `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
 

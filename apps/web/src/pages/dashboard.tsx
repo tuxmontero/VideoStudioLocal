@@ -88,11 +88,11 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
             <p>
-              <span className="text-foreground">F0</span> · estructura del monorepo, Docker, agentes y
-              skills.
+              <span className="text-foreground">F1</span> · hardware, planificador de encoders,
+              subida y proxies.
             </p>
             <p className="text-xs">
-              Siguiente: detección de hardware, planificador de encoders, subida y proxies (F1).
+              Siguiente: proyectos, EDL, detección de silencios y cola de trabajos completa (F2).
             </p>
           </CardContent>
         </Card>

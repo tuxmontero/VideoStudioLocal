@@ -106,7 +106,7 @@ sin anotarlo en `docs/skills.md`.
 | Fase | Contenido | Estado |
 |---|---|---|
 | F0 | monorepo, Docker, agentes, skills | ✅ entregada |
-| F1 | hardware + planificador + subida/proxies | pendiente |
+| F1 | hardware + planificador + subida/proxies | ✅ entregada |
 | F2 | proyectos, EDL, silencios, jobs | pendiente |
 | F3 | transcripción + edición por texto | pendiente |
 | F4 | audio, subtítulos, export | pendiente |

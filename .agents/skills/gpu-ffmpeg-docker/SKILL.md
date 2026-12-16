@@ -20,6 +20,14 @@ description: Detección y uso de NVENC, QSV y VAAPI dentro de los contenedores d
 4. Cada prueba de encoder es una codificación REAL de 1 s a `-f null -`, nunca `ffmpeg -encoders` a secas.
 5. Los frames no se quedan en memoria de GPU durante un concat: decode HW si ayuda, filtros `trim/atrim/concat` en CPU y encode en GPU.
 6. El nodo NVIDIA (`renderD128` en este host) NO tiene VAAPI: `vainfo` falla ahí. Identifica el nodo Intel con `vainfo` (driver iHD), no por número.
+7. El planificador DEBE pasar el nodo del sondeo (`HardwareEncoder.device`) a
+   `-vaapi_device` / `-init_hw_device`. Si se omite, FFmpeg recibe `-vaapi_device ''` y
+   devuelve `Failed to set value '' for option 'vaapi_device'` + código 251. Hay test de
+   regresión en `apps/server/test/encoder-plan.test.ts`.
+8. Que el sondeo de 1 s falle no siempre coincide con el error de un encode real: QSV en
+   este equipo falla igual (`Function not implemented` en el probe y
+   `Error while opening encoder` a tamaño completo). Confía en el sondeo, pero si el
+   planificador elige un carril que luego falla, mira el `error` guardado en `jobs`.
 
 ## Comandos
 

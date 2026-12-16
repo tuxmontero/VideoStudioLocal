@@ -12,9 +12,14 @@ EDL en SQLite y se pueden deshacer.
 
 ## Estado
 
-Fase **F0** entregada: monorepo, Docker completo, diagnóstico de host/GPU, agentes y skills
-sincronizados, y una API con `/api/health` + panel de estado. Las fases F1–F7 están
-descritas en `AGENTS.md`.
+Fases **F0** y **F1** entregadas:
+
+- **F0** — monorepo, Docker completo, diagnóstico de host/GPU, agentes y skills.
+- **F1** — detección real de encoders (NVENC/QSV/VAAPI/CPU) con histórico, planificador de
+  carriles, subida en streaming con hash y deduplicado, y proxies 720p + miniatura +
+  waveform como trabajos de cola con progreso en vivo y cancelación.
+
+Las fases F2–F7 están descritas en `AGENTS.md`.
 
 ## Requisitos del host
 

@@ -9,6 +9,19 @@ const text = (fallback: string) =>
 const port = (fallback: number) =>
   z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).default(fallback));
 
+const int = (fallback: number, min: number, max: number) =>
+  z.preprocess(emptyToUndefined, z.coerce.number().int().min(min).max(max).default(fallback));
+
+/** "true"/"1" → true; "false"/"0" o vacío → false. */
+const flag = (fallback: boolean) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(['true', 'false', '1', '0'])
+      .default(fallback ? 'true' : 'false')
+      .transform((value) => value === 'true' || value === '1'),
+  );
+
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
 export const ConfigSchema = z.object({
@@ -29,6 +42,14 @@ export const ConfigSchema = z.object({
       .default('http://whisper:8000'),
   ),
   LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(LOG_LEVELS).default('info')),
+  /** Límite de subida en MB (multipart, en streaming). */
+  MAX_UPLOAD_MB: int(8192, 1, 65536),
+  /** Script de sondeo real de encoders (copiado a la imagen). */
+  GPU_PROBE_PATH: text('/usr/local/bin/gpu-probe.sh'),
+  /** Altura del proxy 720p vertical (1080x1920 → 720x1280). */
+  PROXY_HEIGHT: int(1280, 240, 2160),
+  /** Desactiva NVENC/QSV/VAAPI y usa solo CPU (depuración). */
+  FORCE_CPU: flag(false),
   APP_VERSION: text('0.0.0'),
   /** Ruta a la carpeta de migraciones SQL. Por defecto, la del paquete. */
   MIGRATIONS_DIR: z.preprocess(emptyToUndefined, z.string().optional()),

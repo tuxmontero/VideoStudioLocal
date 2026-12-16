@@ -1,22 +1,48 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ZodError } from 'zod';
+import { HttpError } from './http-error.js';
 import type { Config } from './config.js';
 import { loadConfig } from './config.js';
 import { createLogger } from './logging.js';
 import { openDatabase, type Db } from './db/client.js';
 import { defaultMigrationsDir, runMigrations } from './db/migrate.js';
+import { createHardwareRepo } from './db/hardware.js';
+import { createJobsRepo } from './db/jobs.js';
+import { createVideosRepo } from './db/videos.js';
+import { createFfprobe } from './media/ffprobe.js';
 import { registerHealthRoute } from './routes/health.js';
+import { registerHardwareRoutes } from './routes/hardware.js';
+import { registerJobRoutes } from './routes/jobs.js';
+import { registerVideoRoutes } from './routes/videos.js';
+import { planEncoder } from './services/encoder-plan.js';
+import { FfmpegRunner } from './services/ffmpeg-runner.js';
+import { HardwareService } from './services/hardware.js';
+import { JobRunner } from './services/jobs.js';
+import { LaneScheduler } from './services/lane-scheduler.js';
+import { createPrepareVideoHandler } from './services/prepare-video.js';
+import { VideoService } from './services/videos.js';
 import { EventHub } from './ws/hub.js';
+
+export interface AppServices {
+  hardware: HardwareService;
+  videos: VideoService;
+  jobs: JobRunner;
+  jobsRepo: ReturnType<typeof createJobsRepo>;
+  videosRepo: ReturnType<typeof createVideosRepo>;
+}
 
 export interface AppContext {
   app: FastifyInstance;
   config: Config;
   db: Db;
   hub: EventHub;
+  services: AppServices;
 }
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -40,9 +66,101 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const hub = new EventHub();
   app.decorate('hub', hub);
 
+  // --- Servicios ------------------------------------------------------------
+  const hardwareRepo = createHardwareRepo(db);
+  const videosRepo = createVideosRepo(db);
+  const jobsRepo = createJobsRepo(db);
+  const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
+  const hardware = new HardwareService({
+    config,
+    repo: hardwareRepo,
+    hub,
+    logger,
+    inUse: () => scheduler.snapshot(),
+  });
+  const ffprobe = createFfprobe(config.FFPROBE_PATH);
+  const ffmpeg = new FfmpegRunner(config.FFMPEG_PATH);
+  const videos = new VideoService({ config, repo: videosRepo, probe: ffprobe, logger });
+  const prepareVideo = createPrepareVideoHandler({
+    config,
+    repo: videosRepo,
+    probe: ffprobe,
+    runner: ffmpeg,
+    logger,
+  });
+
+  const proxyRequest = {
+    kind: 'proxy' as const,
+    codec: 'h264' as const,
+    height: config.PROXY_HEIGHT,
+    quality: 26,
+    filter: `scale=-2:${config.PROXY_HEIGHT}`,
+    forceCpu: config.FORCE_CPU,
+  };
+
+  const jobs = new JobRunner({
+    repo: jobsRepo,
+    hub,
+    logger,
+    handlers: { prepare_video: prepareVideo },
+    planStart: () =>
+      planEncoder(proxyRequest, hardware.capabilities(), hardware.lanes(), scheduler.snapshot()),
+    tryAcquire: (lane) => scheduler.tryAcquire(lane),
+    maxConcurrent: () =>
+      Math.max(
+        1,
+        hardware
+          .lanes()
+          .filter((lane) => lane.enabled)
+          .reduce((sum, lane) => sum + lane.concurrency, 0),
+      ),
+  });
+
+  const services: AppServices = { hardware, videos, jobs, jobsRepo, videosRepo };
+
   await app.register(fastifyWebsocket);
 
+  // Subidas en streaming: el límite lo aplica multipart, no el bodyLimit de JSON.
+  await app.register(multipart, {
+    limits: {
+      fileSize: config.MAX_UPLOAD_MB * 1024 * 1024,
+      files: 1,
+      fields: 4,
+      parts: 8,
+    },
+  });
+
+  // --- Manejo de errores homogéneo -----------------------------------------
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof ZodError) {
+      return reply.code(400).send({
+        error: 'Datos inválidos',
+        issues: error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+    if (error instanceof HttpError) {
+      return reply.code(error.statusCode).send({ error: error.message, ...(error.details ?? {}) });
+    }
+    // FastifyError y los errores de multipart llegan aquí como unknown.
+    const fallback = error as { statusCode?: number; message?: string };
+    const status =
+      typeof fallback.statusCode === 'number' && fallback.statusCode >= 400
+        ? fallback.statusCode
+        : 500;
+    if (status >= 500) {
+      request.log.error({ err: error }, 'error no controlado');
+      return reply.code(500).send({ error: 'Error interno del servidor.' });
+    }
+    return reply.code(status).send({ error: fallback.message ?? 'Petición inválida.' });
+  });
+
   registerHealthRoute(app, { config, db, startedAt });
+  registerHardwareRoutes(app, { hardware, logger });
+  registerVideoRoutes(app, { config, videos, jobsRepo, jobs });
+  registerJobRoutes(app, { jobsRepo, jobs });
 
   // --- WebSocket: progreso de jobs y eventos en vivo -------------------------
   app.register(async (instance) => {
@@ -79,13 +197,27 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     });
   });
 
-  // --- Frontend compilado (producción) ---------------------------------------
+  // --- Frontend compilado (producción) --------------------------------------
   if (existsSync(join(PUBLIC_DIR, 'index.html'))) {
     await app.register(fastifyStatic, { root: PUBLIC_DIR, index: ['index.html'] });
+  }
 
+  // --- Proxies y miniaturas: solo lectura, con Range para el <video> --------
+  mkdirSync(join(config.DATA_DIR, 'proxies'), { recursive: true });
+  await app.register(fastifyStatic, {
+    root: join(config.DATA_DIR, 'proxies'),
+    prefix: '/media/',
+    decorateReply: false,
+    index: false,
+    list: false,
+    cacheControl: true,
+    maxAge: '1h',
+  });
+
+  if (existsSync(join(PUBLIC_DIR, 'index.html'))) {
     app.setNotFoundHandler((request, reply) => {
       const url = request.raw.url ?? '/';
-      if (url.startsWith('/api') || url.startsWith('/ws')) {
+      if (url.startsWith('/api') || url.startsWith('/ws') || url.startsWith('/media')) {
         return reply.code(404).send({ error: 'No encontrado' });
       }
       return reply.sendFile('index.html');
@@ -96,9 +228,16 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     );
   }
 
+  // --- Ciclo de vida --------------------------------------------------------
+  app.addHook('onReady', async () => {
+    jobs.start();
+    hardware.ensureProbe();
+  });
+
   app.addHook('onClose', async () => {
+    jobs.shutdown();
     db.close();
   });
 
-  return { app, config, db, hub };
+  return { app, config, db, hub, services };
 }

@@ -22,6 +22,8 @@ export default defineConfig({
     proxy: {
       '/api': { target: apiProxy, changeOrigin: false },
       '/ws': { target: apiProxy, ws: true },
+      // Proxies y miniaturas: en producción los sirve Fastify bajo /media.
+      '/media': { target: apiProxy, changeOrigin: false },
     },
   },
   build: {

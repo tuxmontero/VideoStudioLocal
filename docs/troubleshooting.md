@@ -53,6 +53,31 @@ docker compose exec app vainfo --display drm --device /dev/dri/renderD129
 `renderD128` suele ser la GPU NVIDIA (sin VAAPI); el nodo Intel es el que reporta
 `Intel iHD driver`. El `RENDER_GID` de `.env` debe ser el GID del grupo `render`.
 
+## El panel Hardware dice "GPU NVIDIA · No detectada"
+
+Dentro del contenedor `nvidia-smi` solo existe si el toolkit NVIDIA está instalado y la
+GPU reservada. Sin toolkit, la app funciona igual con VAAPI/CPU: el panel lo marca como
+`Desconocido`, no como error. Cuando instales el toolkit, `make up` y un nuevo sondeo lo
+rellenan.
+
+## Los jobs fallan con `vaapi_device` / `Device creation failed: -5`
+
+El planificador está construyendo los argumentos sin el nodo del sondeo. Comprueba que
+`planEncoder` pasa `capability.device` a `buildVideoArgs` y que el test
+`apps/server/test/encoder-plan.test.ts` (regresión de `-vaapi_device`) está en verde:
+
+```bash
+make test
+```
+
+Si el nodo es correcto y aun así falla, revisa `RENDER_GID` y que el dispositivo exista
+dentro del contenedor: `docker compose exec app ls -l /dev/dri`.
+
+## Un job queda `interrupted` al reiniciar
+
+Es el comportamiento esperado: la cola no reanuda trabajo a medias. Vuelve a lanzar
+`prepare` sobre el vídeo (los derivados son regenerables) o envía el job de nuevo.
+
 ## El usuario no puede escribir en `~/VideoStudio`
 
 El contenedor corre con `PUID:PGID` de `.env`. Si los ficheros se crearon con otro UID:
