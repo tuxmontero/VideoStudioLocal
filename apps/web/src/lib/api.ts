@@ -361,6 +361,19 @@ export async function deleteTranscript(videoId: string): Promise<{ deleted: bool
   return request(`/videos/${encodeURIComponent(videoId)}/transcript`, { method: 'DELETE' });
 }
 
+/** Corrige el texto de una o varias palabras conservando sus timestamps. */
+export async function updateTranscriptWords(
+  videoId: string,
+  words: Array<{ idx: number; word: string }>,
+): Promise<Transcript> {
+  return TranscriptSchema.parse(
+    await request(`/videos/${encodeURIComponent(videoId)}/transcript`, {
+      method: 'PATCH',
+      body: JSON.stringify({ words }),
+    }),
+  );
+}
+
 export async function cutFromText(
   projectId: string,
   body: { startIndex: number; endIndex: number; paddingMs?: number },

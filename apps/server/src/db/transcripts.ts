@@ -1,4 +1,4 @@
-import type { Transcript, TranscriptWord } from '@videostudio/shared';
+import { annotateFillers, type Transcript, type TranscriptWord } from '@videostudio/shared';
 import type { Db } from './client.js';
 
 interface TranscriptRow {
@@ -44,6 +44,11 @@ export interface TranscriptsRepo {
   }): TranscriptHeader;
   byVideo(videoId: string): TranscriptHeader | null;
   words(videoId: string): TranscriptWord[];
+  /**
+   * Corrige el texto de palabras existentes conservando índices y tiempos.
+   * Recalcula frases (texto) y marcas de muletilla; devuelve false si no hay transcripción.
+   */
+  updateWords(videoId: string, edits: ReadonlyArray<{ idx: number; word: string }>): boolean;
   /** Borra la transcripción del vídeo. Los cortes existentes no se tocan. */
   deleteByVideo(videoId: string): boolean;
 }
@@ -121,6 +126,39 @@ export function createTranscriptsRepo(db: Db): TranscriptsRepo {
         .prepare('SELECT * FROM transcript_words WHERE transcript_id = ? ORDER BY idx ASC')
         .all(transcript.id) as WordRow[];
       return rows.map(mapWord);
+    },
+
+    updateWords(videoId, edits) {
+      const header = readHeader(videoId);
+      if (!header) return false;
+      const rows = db
+        .prepare('SELECT * FROM transcript_words WHERE transcript_id = ? ORDER BY idx ASC')
+        .all(header.id) as WordRow[];
+      const byIdx = new Map(rows.map((row) => [row.idx, row]));
+      for (const edit of edits) {
+        const row = byIdx.get(edit.idx);
+        if (row) row.word = edit.word.trim();
+      }
+      const text = rows
+        .map((row) => row.word.trim())
+        .filter(Boolean)
+        .join(' ');
+      const flags = annotateFillers(rows.map((row) => row.word));
+      const run = db.transaction(() => {
+        const update = db.prepare(
+          'UPDATE transcript_words SET word = ?, is_filler = ? WHERE transcript_id = ? AND idx = ?',
+        );
+        rows.forEach((row, index) => {
+          update.run(row.word, flags[index] ? 1 : 0, header.id, row.idx);
+        });
+        db.prepare('UPDATE transcripts SET text = ?, word_count = ? WHERE id = ?').run(
+          text,
+          rows.length,
+          header.id,
+        );
+      });
+      run();
+      return true;
     },
 
     deleteByVideo(videoId) {

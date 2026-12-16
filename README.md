@@ -179,6 +179,12 @@ entre ver el proxy original y ver la composición final con subtítulos, overlay
   selección**; también puedes quitar todas las muletillas con **Quitar muletillas (N)** o
   buscar una palabra. La transcripción se genera con **Transcribir** (local, faster-whisper
   en GPU). Re-transcribir sustituye el texto pero no toca los cortes.
+  - **Corregir errores de transcripción/subtítulos**: pulsa **Corregir texto** en la tarjeta
+    **Transcripción**; cada palabra se vuelve editable. Cambia las palabras mal capturadas
+    (o con acentos/puntuación incorrectos), pulsa **Guardar cambios** (o Enter). Se
+    conservan los tiempos de cada palabra y los subtítulos y la exportación usan el texto
+    corregido; las muletillas se recalculan con el texto nuevo. **Cancelar** o `Esc` no
+    guarda nada.
 - **Historial**: cada cambio crea una versión (v1, v2…). **Restaurar** no viaja al pasado:
   añade una versión nueva con el estado elegido, así que también restaurar se puede deshacer.
 

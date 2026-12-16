@@ -18,6 +18,7 @@ import { HttpError } from '../src/http-error.js';
 import { JobRunner } from '../src/services/jobs.js';
 import { ProjectService } from '../src/services/projects.js';
 import { createTranscribeHandler } from '../src/services/transcribe.js';
+import { TranscriptService } from '../src/services/transcripts.js';
 import { WhisperClient } from '../src/services/whisper-client.js';
 import type { EventHub } from '../src/ws/hub.js';
 
@@ -114,6 +115,39 @@ describe('TranscriptsRepo', () => {
     expect(transcripts.byVideo(VIDEO_ID)?.wordCount).toBe(1);
     expect(transcripts.deleteByVideo(VIDEO_ID)).toBe(true);
     expect(transcripts.byVideo(VIDEO_ID)).toBeNull();
+  });
+
+  it('corrige palabras conservando tiempos y recalcula frases y muletillas', () => {
+    transcripts.replace({
+      id: 'tr-3',
+      videoId: VIDEO_ID,
+      language: 'es',
+      model: 'small',
+      durationMs: 10_000,
+      words: words.map((word, index) => ({ ...word, isFiller: index === 0 || index === 2 })),
+    });
+    const changed = transcripts.updateWords(VIDEO_ID, [
+      { idx: 1, word: 'ola' },
+      { idx: 2, word: 'queso' },
+    ]);
+    expect(changed).toBe(true);
+    const saved = transcripts.words(VIDEO_ID);
+    expect(saved.map((word) => word.word)).toEqual(['Eh,', 'ola', 'queso', 'mundo']);
+    expect(saved.map((word) => [word.startMs, word.endMs])).toEqual([
+      [500, 700],
+      [800, 1200],
+      [1500, 1800],
+      [3200, 3800],
+    ]);
+    expect(saved.map((word) => word.isFiller)).toEqual([true, false, false, false]);
+    expect(transcripts.byVideo(VIDEO_ID)?.text).toBe('Eh, ola queso mundo');
+
+    const service = new TranscriptService({ transcripts, videos });
+    const updated = service.updateWords(VIDEO_ID, [{ idx: 3, word: 'mundo!' }]);
+    expect(updated.text).toBe('Eh, ola queso mundo!');
+    expect(updated.phrases.map((phrase) => phrase.text)).toContain('mundo!');
+    expect(statusOf(() => service.updateWords(VIDEO_ID, [{ idx: 99, word: 'x' }]))).toBe(400);
+    expect(statusOf(() => service.updateWords('otro', [{ idx: 0, word: 'x' }]))).toBe(404);
   });
 });
 

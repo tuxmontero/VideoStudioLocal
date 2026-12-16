@@ -8,6 +8,7 @@ import {
   TranscribeBodySchema,
   TranscribeResponseSchema,
   TranscriptSchema,
+  UpdateTranscriptWordsBodySchema,
   VideoSchema,
 } from '@videostudio/shared';
 import type { Config } from '../config.js';
@@ -113,6 +114,12 @@ export function registerVideoRoutes(app: FastifyInstance, deps: VideoDeps): void
   app.get('/api/videos/:id/transcript', async (request) => {
     const { id } = request.params as { id: string };
     return TranscriptSchema.parse(transcripts.byVideo(id));
+  });
+
+  app.patch('/api/videos/:id/transcript', async (request) => {
+    const { id } = request.params as { id: string };
+    const body = UpdateTranscriptWordsBodySchema.parse(request.body);
+    return TranscriptSchema.parse(transcripts.updateWords(id, body.words));
   });
 
   app.delete('/api/videos/:id/transcript', async (request) => {

@@ -31,6 +31,23 @@ export class TranscriptService {
     };
   }
 
+  updateWords(
+    videoId: string,
+    input: Array<{ idx: number; word: string }>,
+  ): Transcript {
+    this.requireVideo(videoId);
+    const header = this.deps.transcripts.byVideo(videoId);
+    if (!header) throw new HttpError(404, 'Ese vídeo no tiene transcripción.');
+    const existing = new Set(this.deps.transcripts.words(videoId).map((word) => word.idx));
+    for (const edit of input) {
+      if (!existing.has(edit.idx)) {
+        throw new HttpError(400, `La palabra ${edit.idx} no existe en la transcripción.`);
+      }
+    }
+    this.deps.transcripts.updateWords(videoId, input);
+    return this.byVideo(videoId);
+  }
+
   remove(videoId: string): { deleted: boolean } {
     this.requireVideo(videoId);
     return { deleted: this.deps.transcripts.deleteByVideo(videoId) };

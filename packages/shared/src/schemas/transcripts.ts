@@ -33,6 +33,26 @@ export const TranscriptSchema = z.object({
 });
 export type Transcript = z.infer<typeof TranscriptSchema>;
 
+export const UpdateTranscriptWordsBodySchema = z
+  .object({
+    words: z
+      .array(
+        z
+          .object({
+            idx: z.number().int().min(0),
+            word: z.string().trim().min(1).max(120),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(1000)
+      .refine((items) => new Set(items.map((item) => item.idx)).size === items.length, {
+        message: 'No repitas el mismo índice de palabra.',
+      }),
+  })
+  .strict();
+export type UpdateTranscriptWordsBody = z.infer<typeof UpdateTranscriptWordsBodySchema>;
+
 export const TranscribeBodySchema = z
   .object({
     /** `es` por defecto; `auto` deja que el modelo lo detecte. */

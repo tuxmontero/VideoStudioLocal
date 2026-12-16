@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Search, Sparkles, Trash2, Type } from 'lucide-react';
+import { Check, Loader2, Pencil, Search, Sparkles, Trash2, Type, X } from 'lucide-react';
 import type { EdlCutRecord, Job, ProjectDetail, TranscriptWord } from '@videostudio/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -12,6 +12,7 @@ import {
   getJob,
   getTranscript,
   transcribeVideo,
+  updateTranscriptWords,
 } from '@/lib/api';
 
 function formatTime(ms: number): string {
@@ -55,6 +56,8 @@ export function TranscriptPanel({
   const [jobId, setJobId] = useState<string | null>(null);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<number, string>>({});
 
   const transcript = useQuery({
     queryKey: ['transcript', videoId],
@@ -85,10 +88,13 @@ export function TranscriptPanel({
     }
   }, [jobStatus, job.data?.error, queryClient, videoId, onMessage]);
 
-  // Esc cancela la selección de palabras.
+  // Esc cancela la selección de palabras o la edición de texto sin guardar.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setSelection(null);
+      if (event.key !== 'Escape') return;
+      setSelection(null);
+      setEditing(false);
+      setDraft({});
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -115,6 +121,20 @@ export function TranscriptPanel({
     onSuccess: (result) => {
       setJobId(result.jobId);
       onMessage('Transcribiendo en local con faster-whisper…');
+    },
+    onError: (error: Error) => onMessage(error.message),
+  });
+
+  const saveWords = useMutation({
+    mutationFn: (edits: Array<{ idx: number; word: string }>) =>
+      updateTranscriptWords(videoId, edits),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['transcript', videoId], updated);
+      setEditing(false);
+      setDraft({});
+      onMessage(
+        `Texto corregido: ${updated.wordCount} palabras. Los subtítulos usarán el texto nuevo.`,
+      );
     },
     onError: (error: Error) => onMessage(error.message),
   });
@@ -168,6 +188,32 @@ export function TranscriptPanel({
       if (index < previous.start) return { start: index, end: previous.start };
       return { start: previous.start, end: index };
     });
+  };
+
+  const edits = useMemo(
+    () =>
+      words
+        .filter((word) => {
+          const value = (draft[word.idx] ?? word.word).trim();
+          return value !== '' && value !== word.word;
+        })
+        .map((word) => ({ idx: word.idx, word: (draft[word.idx] ?? word.word).trim() })),
+    [words, draft],
+  );
+  const hasEmptyDraft = useMemo(
+    () => words.some((word) => (draft[word.idx] ?? word.word).trim() === ''),
+    [words, draft],
+  );
+
+  const startEditing = (): void => {
+    setDraft(Object.fromEntries(words.map((word) => [word.idx, word.word])));
+    setEditing(true);
+    setSelection(null);
+  };
+
+  const cancelEditing = (): void => {
+    setEditing(false);
+    setDraft({});
   };
 
   const running =
@@ -269,10 +315,33 @@ export function TranscriptPanel({
               {query.trim() ? (
                 <span className="text-xs text-muted-foreground">{matches.length} coincidencias</span>
               ) : null}
+              {!editing ? (
+                <Button size="sm" variant="outline" onClick={startEditing}>
+                  <Pencil className="h-4 w-4" /> Corregir texto
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    size="sm"
+                    disabled={!edits.length || hasEmptyDraft || saveWords.isPending}
+                    onClick={() => saveWords.mutate(edits)}
+                  >
+                    {saveWords.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Check className="h-4 w-4" />
+                    )}
+                    Guardar cambios ({edits.length})
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={saveWords.isPending} onClick={cancelEditing}>
+                    <X className="h-4 w-4" /> Cancelar
+                  </Button>
+                </>
+              )}
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!fillers.length || cutFillers.isPending}
+                disabled={!fillers.length || cutFillers.isPending || editing}
                 onClick={() => cutFillers.mutate()}
               >
                 <Type className="h-4 w-4" /> Quitar muletillas ({fillers.length})
@@ -300,6 +369,37 @@ export function TranscriptPanel({
                     ]
                       .filter(Boolean)
                       .join(' ');
+                    if (editing) {
+                      const value = draft[word.idx] ?? word.word;
+                      return (
+                        <input
+                          key={word.idx}
+                          type="text"
+                          value={value}
+                          aria-label={`Palabra ${word.idx + 1} (${formatTime(word.startMs)})`}
+                          size={Math.max(3, Math.min(24, value.length + 1))}
+                          onChange={(event) =>
+                            setDraft((previous) => ({
+                              ...previous,
+                              [word.idx]: event.target.value,
+                            }))
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && edits.length && !hasEmptyDraft) {
+                              saveWords.mutate(edits);
+                            }
+                          }}
+                          className={[
+                            'mx-0.5 my-0.5 rounded border border-input bg-background px-1 py-0.5 text-sm text-foreground',
+                            covered ? 'border-fail/60 text-fail' : '',
+                            value.trim() === '' ? 'border-fail' : '',
+                            value.trim() !== word.word ? 'border-warn bg-warn/10' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        />
+                      );
+                    }
                     return (
                       <button
                         key={word.idx}
@@ -325,16 +425,21 @@ export function TranscriptPanel({
               <span>
                 {data.wordCount} palabras · {data.language} · modelo {data.model} ·{' '}
                 {data.phrases.length} frases
-                {selection
-                  ? ` · selección: ${words[selection.start]?.word ?? ''} … ${
-                      words[selection.end]?.word ?? ''
-                    } (${formatTime(words[selection.start]?.startMs ?? 0)} → ${formatTime(
-                      words[selection.end]?.endMs ?? 0,
-                    )})`
-                  : ' · clic en la primera y en la última palabra; Esc cancela'}
+                {editing
+                  ? hasEmptyDraft
+                    ? ' · no dejes palabras vacías'
+                    : ' · edita las palabras y pulsa Guardar; se conservan los tiempos'
+                  : selection
+                    ? ` · selección: ${words[selection.start]?.word ?? ''} … ${
+                        words[selection.end]?.word ?? ''
+                      } (${formatTime(words[selection.start]?.startMs ?? 0)} → ${formatTime(
+                        words[selection.end]?.endMs ?? 0,
+                      )})`
+                    : ' · clic en la primera y en la última palabra; Esc cancela'}
               </span>
-              <div className="flex items-center gap-2">
-                {selection ? (
+              {!editing ? (
+                <div className="flex items-center gap-2">
+                  {selection ? (
                   <Button
                     size="sm"
                     disabled={cutSelection.isPending}
@@ -356,7 +461,8 @@ export function TranscriptPanel({
                 >
                   <Trash2 className="h-3.5 w-3.5" /> Borrar texto
                 </Button>
-              </div>
+                </div>
+              ) : null}
             </div>
           </>
         ) : null}

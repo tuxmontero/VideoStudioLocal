@@ -341,7 +341,7 @@ Automatizaciones:
 | `POST /api/projects/:id/silences/:detectionId/apply` | convierte los rangos elegidos en cortes |
 | `GET /api/projects/:id/versions` · `POST .../versions/:versionId/restore` | historial y restauración |
 | `POST /api/videos/:id/transcribe` | encola `transcribe` (202); 409 si ya hay una en curso |
-| `GET /api/videos/:id/transcript` · `DELETE .../transcript` | transcripción con palabras y frases; borrar no toca cortes |
+| `GET /api/videos/:id/transcript` · `PATCH .../transcript` · `DELETE .../transcript` | transcripción con palabras y frases; `PATCH` corrige textos por `idx` conservando tiempos; borrar no toca cortes |
 | `POST /api/projects/:id/cuts/from-text` | selección inclusiva de palabras → corte `text_selection` |
 | `POST /api/projects/:id/cuts/from-fillers` | muletillas (todas o `wordIndexes`) → cortes `filler` agrupados |
 | `GET/PUT /api/projects/:id/output` | ajustes de salida: subtítulos y audio |
