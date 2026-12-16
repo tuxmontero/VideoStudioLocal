@@ -10,7 +10,16 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import type { EdlCutRecord, Job, ProjectDetail, SilencePreset } from '@videostudio/shared';
+import { MonologuePlayer, type PlayerRef } from '@videostudio/remotion';
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  buildExportProps,
+  type EdlCutRecord,
+  type Job,
+  type ProjectDetail,
+  type SilencePreset,
+} from '@videostudio/shared';
+import { ExportPanel } from '@/components/export-panel';
 import { TranscriptPanel } from '@/components/transcript-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,8 +32,10 @@ import {
   detectSilences,
   formatDuration,
   getJob,
+  getOutputSettings,
   getProject,
   getSilences,
+  getTranscript,
   getVersions,
   restoreVersion,
   updateCut,
@@ -107,6 +118,8 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
   const [detectJobId, setDetectJobId] = useState<string | null>(null);
   const [selectedRanges, setSelectedRanges] = useState<number[]>([]);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'proxy' | 'final'>('proxy');
+  const playerRef = useRef<PlayerRef>(null);
 
   const project = useQuery({
     queryKey: ['project', projectId],
@@ -121,6 +134,18 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
   const versions = useQuery({
     queryKey: ['versions', projectId],
     queryFn: () => getVersions(projectId),
+    retry: 1,
+  });
+  const outputSettings = useQuery({
+    queryKey: ['output', projectId],
+    queryFn: () => getOutputSettings(projectId),
+    retry: 1,
+  });
+  const videoId = project.data?.videoId;
+  const transcript = useQuery({
+    queryKey: ['transcript', videoId ?? ''],
+    queryFn: () => getTranscript(videoId ?? ''),
+    enabled: Boolean(videoId),
     retry: 1,
   });
 
@@ -245,12 +270,66 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
     onError: (error: Error) => setMessage(error.message),
   });
 
-  const seek = useCallback((sourceMs: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = sourceMs / 1000;
-    setInMs(sourceMs);
-  }, []);
+  const sourceToOutputMs = useCallback(
+    (sourceMs: number): number | null => {
+      if (!detail) return null;
+      for (const segment of detail.timeline.segments) {
+        if (sourceMs >= segment.sourceInMs && sourceMs <= segment.sourceOutMs) {
+          return segment.outputInMs + (sourceMs - segment.sourceInMs);
+        }
+      }
+      const next = detail.timeline.segments.find((segment) => segment.sourceInMs >= sourceMs);
+      return next ? next.outputInMs : null;
+    },
+    [detail],
+  );
+
+  const seek = useCallback(
+    (sourceMs: number) => {
+      if (previewMode === 'final') {
+        const outputMs = sourceToOutputMs(sourceMs);
+        const player = playerRef.current;
+        if (outputMs !== null && player) {
+          player.seekTo(Math.round((outputMs * 30) / 1000));
+        }
+      } else {
+        const video = videoRef.current;
+        if (video) video.currentTime = sourceMs / 1000;
+      }
+      setInMs(sourceMs);
+    },
+    [previewMode, sourceToOutputMs],
+  );
+
+  useEffect(() => {
+    if (previewMode !== 'final') return;
+    const player = playerRef.current;
+    if (!player || !detail) return;
+    const onFrame = (event: { detail: { frame: number } }): void => {
+      const outputMs = (event.detail.frame / 30) * 1000;
+      const segment = detail.timeline.segments.find(
+        (item) => outputMs >= item.outputInMs && outputMs <= item.outputOutMs,
+      );
+      if (segment) {
+        setCurrentMs(Math.round(segment.sourceInMs + (outputMs - segment.outputInMs)));
+      }
+    };
+    player.addEventListener('frameupdate', onFrame);
+    return () => player.removeEventListener('frameupdate', onFrame);
+  }, [previewMode, detail]);
+
+  const exportProps = useMemo(() => {
+    if (!detail) return null;
+    const proxy = detail.video.derivatives.find((item) => item.kind === 'proxy') ?? null;
+    if (!proxy) return null;
+    return buildExportProps({
+      timeline: detail.timeline,
+      videoUrl: derivativeUrl(proxy.path),
+      words: transcript.data?.words ?? [],
+      subtitlesEnabled: outputSettings.data?.subtitlesEnabled ?? false,
+      style: outputSettings.data?.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
+    });
+  }, [detail, transcript.data, outputSettings.data]);
 
   const keptMs = useMemo(
     () =>
@@ -345,7 +424,9 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
         <Card className="h-fit">
           <CardContent className="space-y-3 p-3">
-            {proxy ? (
+            {previewMode === 'final' && exportProps ? (
+              <MonologuePlayer inputProps={exportProps} playerRef={playerRef} />
+            ) : proxy ? (
               <video
                 ref={videoRef}
                 src={derivativeUrl(proxy.path)}
@@ -362,6 +443,25 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
                 Este vídeo aún no tiene proxy. Prepáralo desde la biblioteca para editar con fluidez.
               </div>
             )}
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant={previewMode === 'proxy' ? 'default' : 'outline'}
+                className="flex-1"
+                onClick={() => setPreviewMode('proxy')}
+              >
+                Proxy
+              </Button>
+              <Button
+                size="sm"
+                variant={previewMode === 'final' ? 'default' : 'outline'}
+                className="flex-1"
+                disabled={!proxy || !exportProps}
+                onClick={() => setPreviewMode('final')}
+              >
+                Vista final
+              </Button>
+            </div>
             <dl className="grid grid-cols-2 gap-2 text-xs">
               <div>
                 <dt className="text-muted-foreground">Original</dt>
@@ -629,6 +729,14 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
               )}
             </CardContent>
           </Card>
+
+          <ExportPanel
+            projectId={projectId}
+            videoId={detail.videoId}
+            detail={detail}
+            onProjectUpdated={applyDetail}
+            onMessage={setMessage}
+          />
 
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">

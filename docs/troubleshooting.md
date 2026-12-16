@@ -174,3 +174,36 @@ docker compose exec whisper /opt/venv/bin/pip show av   # debe ser < 19
 Es intencionado: la transcripción es un flujo HTTP en streaming, no un proceso de FFmpeg.
 Pausar responde `409`; cancela el job si necesitas pararlo. Solo puede correr una
 transcripción a la vez para no competir por la VRAM de 4 GB.
+
+## El export falla en la etapa `render` (Chrome / Remotion)
+
+1. El render-worker usa Chrome Headless Shell cacheado en `/app/node_modules/.remotion`. En la imagen
+   se descarga en la build con `remotion browser ensure`; si haces una build sin red o la caché
+   no está, reconstruye: `docker compose build app && docker compose up -d app`.
+2. `docker compose logs app` muestra el mensaje de Remotion o de Chrome (librerías que falten).
+   El proceso va en su grupo (`detached`), así que cancelar un render debe dejar 0 procesos
+   `render-worker`/`chrome-headless-shell` dentro del contenedor.
+3. El render usa el original por HTTP en `http://127.0.0.1:3000/original/<id>/original.<ext>`;
+   comprueba que la ruta existe en `/data/uploads` y que el servidor está escuchando mientras corre el job.
+4. Para renders manuales, `concurrency=2` es la referencia en esta máquina. ProRes temporal
+   (`temp/exports/<id>`) se borra siempre al terminar, fallar o cancelar; si quedara algo,
+   `make clean-temp` borra carpetas con más de 24 h.
+
+## El export no normaliza a −14 LUFS
+
+`loudnorm` en modo JSON escribe en **stderr con nivel info**; el job usa `logLevel: 'info'` en las
+dos pasadas. Si el audio es silencio total la medición devuelve `-inf` y el job omite la
+normalización (queda un `warn` en logs, el export termina `done`). Verifica la salida con:
+
+```bash
+docker compose exec app ffmpeg -hide_banner -i /data/exports/<id>.mp4 -vn \
+  -af loudnorm=print_format=json -f null - 2>&1 | tail -14
+```
+
+Objetivo: `input_i` entre −15 y −13 LUFS. El AAC puede subir un poco el true peak sobre −1,5 dB.
+
+## Un export queda `paused` o no se puede borrar
+
+Un export activo (`queued`, `running`, `paused`) no se borra: primero `Cancelar` en la UI o
+`POST /api/jobs/:id/cancel`. Pausar durante `render` congela el grupo de procesos (Chrome +
+Node) y durante `audio`/`encode` congela FFmpeg; el progreso no avanza mientras está pausado.

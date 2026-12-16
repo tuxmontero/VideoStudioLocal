@@ -12,6 +12,7 @@
   "dependencies": {
     "@refinedev/core": "^5.0.0",
     "@tanstack/react-query": "^5.62.0",
+    "@videostudio/remotion": "workspace:*",
     "@videostudio/shared": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

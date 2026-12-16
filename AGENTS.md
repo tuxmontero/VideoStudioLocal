@@ -110,7 +110,7 @@ sin anotarlo en `docs/skills.md`.
 | F1 | hardware + planificador + subida/proxies | ✅ entregada |
 | F2 | proyectos, EDL, silencios, jobs | ✅ entregada |
 | F3 | transcripción + edición por texto | ✅ entregada |
-| F4 | audio, subtítulos, export | pendiente |
+| F4 | audio, subtítulos, export | ✅ entregada |
 | F4b | media + overlays | pendiente |
 | F5 | grabación + teleprompter | pendiente |
 | F6 | proveedores de IA | pendiente |

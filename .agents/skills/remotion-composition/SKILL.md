@@ -7,23 +7,26 @@ description: Composición 9:16 de Video Studio en Remotion (subtítulos, overlay
 
 ## Contrato de la composición
 
-- `packages/remotion/src/Root.tsx` registra `VerticalMonologue`.
+- `packages/remotion/src/entry.ts` registra `Root.tsx`, que da de alta `VerticalMonologue`.
 - 1080×1920, 30 fps. El tamaño y el fps NO se negocian: Instagram/TikTok/Shorts ya están normalizados.
-- La duración se calcula con `calculateMetadata` a partir de la EDL (`deriveTimeline`), nunca hardcodeada.
-- Props: segmentos de origen, subtítulos por palabra/frase, overlays con layout y anotaciones, estilo de subtítulo, logo/gancho/barra de progreso opcionales.
+- La duración se calcula con `calculateMetadata` a partir de `props.durationInFrames`, derivada de la EDL por `buildExportProps()`; nunca se hardcodea.
+- Props (`ExportProps` en `packages/shared/src/export/props.ts`): `segments` (src, sourceStartFrame, durationInFrames, fromFrame), `captions` (cues en tiempo de salida), `style` (`SubtitleStyle`), `subtitlesEnabled`, `background`, `muted`. Los overlays de F4b añadirán más campos.
+- La composición usa `<OffthreadVideo>` por segmento en `<Sequence>` y `CaptionOverlay` para los subtítulos. En el render final el vídeo va `muted` y el audio se muxea aparte.
 
 ## Paridad preview ↔ render
 
-- La previsualización usa `@remotion/player` con las MISMAS props que el render.
-- Prohibido duplicar estilos "solo para preview": un cambio de estilo va en el componente compartido.
-- El render usa `@remotion/renderer` en el contenedor `app` (Chrome headless instalado en la imagen).
+- La preview usa `MonologuePlayer` (`@remotion/player`) con las MISMAS props que produce `buildExportProps()`.
+- Prohibido duplicar estilos "solo para preview": un cambio de estilo va en `CaptionOverlay` / `VideoComposition`.
+- El render usa `@remotion/renderer` en un proceso hijo (`src/render-worker.ts`) lanzado por el servidor; escribe NDJSON de progreso por stdout.
 
 ## Render en Docker
 
-- El contenedor ya trae las dependencias de Chrome (`docker/app.Dockerfile`).
+- `docker/app.Dockerfile` compila `@videostudio/remotion`, despliega el paquete con el servidor y descarga **Chrome Headless Shell** con `remotion browser ensure` a `/app/node_modules/.remotion` (Remotion lo busca desde `cwd=/app`). Incluye `fonts-inter`.
 - `shm_size: 1gb` en compose: sin eso Chrome muere en renders largos.
-- `--concurrency` moderada (2–4) en una máquina de 22 hilos con GPU ocupada.
-- El render es un **job** (ver skill `job-control`): progreso, pausa y cancelación.
+- `concurrency` moderada (2) en una máquina de 22 hilos con GPU ocupada.
+- El render es un **job** (`export_video`): el proceso hijo va en su grupo (`detached`) para que `SIGSTOP`/`SIGTERM` funcionen con pausa y cancelación.
+- Etapas del export: Remotion → ProRes HQ temporal (`temp/exports/<id>/video.mov`) → cadena de audio FFmpeg → encode final con el carril del planificador (NVENC preferido) → `exports/<id>.mp4` con `+faststart`.
+- Para renders de prueba manuales dentro del contenedor: `remotion render src/entry.ts VerticalMonologue` no está instalado en runtime; usar `make test`/el job real o el contenedor `toolbox`.
 - Si Remotion falla, el fallback es `filter_complex` con `overlay` + `enable='between(t,a,b)'` (sin anotaciones animadas).
 
 ## Fallback FFmpeg (overlays simples)

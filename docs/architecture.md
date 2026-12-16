@@ -45,7 +45,9 @@ fase. F0 crea `settings` y `__migrations`; F1 añade `hardware_probes`,
 `hardware_encoders`, `encoder_lanes`, `videos`, `video_derivatives` y `jobs`;
 F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y amplía
 `jobs` con el estado `paused` y `paused_at`; F3 añade `transcripts` y
-`transcript_words` (índice de palabras en source time y marca de muletilla).
+`transcript_words` (índice de palabras en source time y marca de muletilla); F4 añade
+`subtitle_styles`, `project_output_settings` (subtítulos y audio por proyecto) y
+`exports`.
 
 ## Pipeline de F1
 
@@ -130,6 +132,45 @@ job transcribe ──▶ transcripts + transcript_words (transacción, reemplaza
   `av.open`, argumento que PyAV 19 eliminó. El worker decodifica el original
   directamente con PyAV sin WAV intermedio. Un original sin pista de audio devuelve
   un resultado válido con 0 palabras, no un error.
+## Pipeline de F4
+
+```
+proyecto ──▶ snapshot params (timeline + estilo + audio + palabras + música)
+                │
+        export_video (job, carril export: nvenc → qsv → vaapi → cpu)
+                │
+   render-worker (Remotion, hijo en su grupo de procesos, ProRes HQ sin audio)
+                │
+   FFmpeg audio: atrim/concat ──▶ EQ+compresor / afftdn / música+ducking
+                               ──▶ loudnorm −14 LUFS (2 pasadas) ──▶ AAC
+                │
+   FFmpeg encode: ProRes + AAC ──▶ h264 del carril + faststart ──▶ exports/<id>.mp4
+```
+
+- **Preview ↔ render**: `buildExportProps()` (shared) convierte la EDL en segmentos a
+  30 fps y subtítulos en tiempo de salida; la preview usa `@remotion/player` con
+  `VideoComposition` y el render el mismo componente vía `render-worker`.
+- **Subtítulos**: `mapWordsToOutput()` recorta palabras a los tramos conservados y
+  `buildCaptionCues()` agrupa por frase, pausa, palabras y caracteres. Estilos presets
+  (`clasico`, `caja`, `impacto`) o guardados en `subtitle_styles`; fuente permitida solo
+  del catálogo instalado (`Inter`, `Liberation Sans`, `DejaVu Sans`).
+- **Render controlable**: `RemotionRenderWorker` lanza `render-worker.js` con
+  `detached: true` y lee NDJSON de progreso por stdout; pausa con `SIGSTOP` al grupo y
+  cancelación con `SIGTERM`/`SIGKILL`, igual que FFmpeg. El render usa el **original**
+  servido en `/original/` (solo lectura local), no el proxy.
+- **Audio**: el corte se hace con `atrim` por segmento + `concat`; `afftdn` opcional
+  (DeepFilterNet queda fuera por ahora), `highpass` + `equalizer` + `acompressor`,
+  música opcional con `volume` y `sidechaincompress` (voz como sidechain) y
+  `loudnorm` en dos pasadas (medir `print_format=json` → `measured_*`). Si el original no
+  tiene audio se exporta vídeo solo (o solo música si hay).
+- **Encode final**: FFmpeg muxea ProRes + AAC con `planEncoder({kind:'export'})`
+  (`-cq 23` NVENC / `-crf 20` CPU), `-pix_fmt yuv420p -r 30 -movflags +faststart` a un
+  `.part.mp4` que se renombra al terminar. Temporales en `temp/exports/<id>` se borran
+  siempre. Un solo export activo por proyecto.
+- **Imagen app**: compila y despliega `@videostudio/remotion`, e incluye Chrome Headless
+  Shell en `/app/node_modules/.remotion` (caché que busca Remotion desde `cwd=/app`) y
+  `fonts-inter`.
+
 ## API y eventos
 
 | Ruta | Uso |
@@ -157,6 +198,12 @@ job transcribe ──▶ transcripts + transcript_words (transacción, reemplaza
 | `GET /api/videos/:id/transcript` · `DELETE .../transcript` | transcripción con palabras y frases; borrar no toca cortes |
 | `POST /api/projects/:id/cuts/from-text` | selección inclusiva de palabras → corte `text_selection` |
 | `POST /api/projects/:id/cuts/from-fillers` | muletillas (todas o `wordIndexes`) → cortes `filler` agrupados |
+| `GET/PUT /api/projects/:id/output` | ajustes de salida: subtítulos y audio |
+| `GET/POST /api/subtitle-styles` · `DELETE .../:id` | estilos de subtítulos guardados |
+| `POST/DELETE /api/projects/:id/audio/music` | subir / quitar música del proyecto |
+| `POST /api/projects/:id/exports` | encola `export_video` (202); 409 en curso, 422 sin tramos/transcripción |
+| `GET /api/projects/:id/exports` · `GET/DELETE /api/exports/:id` | historial, detalle y borrado (fichero incluido) |
+| `GET /exports/*` · `GET /original/*` | MP4 finales y originales en solo lectura (local) |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
@@ -184,6 +231,9 @@ SWR ni fetch suelto en componentes.
 | EDL y timeline | `packages/shared/src/edl/timeline.ts` |
 | muletillas, frases y selección de texto | `packages/shared/src/transcript/` |
 | cliente NDJSON y job de transcripción | `apps/server/src/services/whisper-client.ts`, `transcribe.ts` |
+| subtítulos y props de export | `packages/shared/src/subtitles/`, `export/props.ts` |
+| cadena de audio y job de export | `apps/server/src/services/audio-chain.ts`, `exports.ts`, `render-worker-client.ts` |
+| composición, preview y render-worker | `packages/remotion/src/` |
 | API y eventos | `apps/server/src/app.ts`, `routes/`, `ws/` |
 | panel | `apps/web/src/pages/`, `components/ui/` |
 | composición 9:16 | `packages/remotion/src/` |

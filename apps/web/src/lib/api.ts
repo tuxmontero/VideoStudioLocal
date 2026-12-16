@@ -1,19 +1,29 @@
 import {
+  CreateExportResponseSchema,
+  ExportListSchema,
   HardwareStateSchema,
   JobListSchema,
   JobSchema,
+  MusicUploadResponseSchema,
+  OutputSettingsSchema,
   ProjectDetailSchema,
+  SubtitleStyleRecordSchema,
   TranscriptSchema,
   VideoListSchema,
   VideoSchema,
+  type AudioSettings,
+  type ExportRecord,
   type HardwareState,
   type Job,
   type LaneConfig,
+  type OutputSettings,
   type ProjectDetail,
   type ProjectSummary,
   type ProjectVersion,
   type SilenceDetection,
   type SilencePreset,
+  type SubtitleStyle,
+  type SubtitleStyleRecord,
   type Transcript,
   type Video,
 } from '@videostudio/shared';
@@ -336,4 +346,99 @@ export async function cutFromFillers(
 
 export async function resumeJob(id: string): Promise<{ status: string }> {
   return request(`/jobs/${encodeURIComponent(id)}/resume`, { method: 'POST' });
+}
+
+// --- Ajustes de salida, subtítulos, música y exports (F4) --------------------
+
+export async function getOutputSettings(projectId: string): Promise<OutputSettings> {
+  return OutputSettingsSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/output`),
+  );
+}
+
+export async function updateOutputSettings(
+  projectId: string,
+  patch: {
+    subtitlesEnabled?: boolean;
+    subtitleStyle?: SubtitleStyle;
+    audio?: AudioSettings;
+  },
+): Promise<OutputSettings> {
+  return OutputSettingsSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/output`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  );
+}
+
+export async function getSubtitleStyles(): Promise<SubtitleStyleRecord[]> {
+  const body = await request<{ data: SubtitleStyleRecord[] }>('/subtitle-styles');
+  return body.data;
+}
+
+export async function createSubtitleStyle(body: {
+  name: string;
+  style: SubtitleStyle;
+}): Promise<SubtitleStyleRecord> {
+  return SubtitleStyleRecordSchema.parse(
+    await request('/subtitle-styles', { method: 'POST', body: JSON.stringify(body) }),
+  );
+}
+
+export async function deleteSubtitleStyle(id: string): Promise<void> {
+  await request(`/subtitle-styles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function uploadMusic(
+  projectId: string,
+  file: File,
+): Promise<{ settings: OutputSettings; project: ProjectDetail }> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/audio/music`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      message = body.error ?? message;
+    } catch {
+      // sin JSON
+    }
+    throw new Error(message);
+  }
+  return MusicUploadResponseSchema.parse(await response.json());
+}
+
+export async function deleteMusic(projectId: string): Promise<OutputSettings> {
+  return OutputSettingsSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/audio/music`, {
+      method: 'DELETE',
+    }),
+  );
+}
+
+export async function createExport(
+  projectId: string,
+): Promise<{ exportId: string; jobId: string; status: string }> {
+  return CreateExportResponseSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/exports`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  );
+}
+
+export async function getExports(projectId: string): Promise<ExportRecord[]> {
+  const body = ExportListSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/exports`),
+  );
+  return body.data;
+}
+
+export async function deleteExport(id: string): Promise<void> {
+  await request(`/exports/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

@@ -23,6 +23,9 @@ importers:
       '@fastify/websocket':
         specifier: ^11.0.0
         version: 11.3.8
+      '@videostudio/remotion':
+        specifier: workspace:*
+        version: link:../../packages/remotion
       '@videostudio/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -69,6 +72,9 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.62.0
         version: 5.108.7(@types/react@19.3.4)(react@19.3.1)
+      '@videostudio/remotion':
+        specifier: workspace:*
+        version: link:../../packages/remotion
       '@videostudio/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -124,6 +130,9 @@ importers:
 
   packages/remotion:
     dependencies:
+      '@remotion/bundler':
+        specifier: ^4.0.0
+        version: 4.0.550(postcss@8.5.35)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@remotion/cli':
         specifier: ^4.0.0
         version: 4.0.550(postcss@8.5.35)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
@@ -133,6 +142,9 @@ importers:
       '@remotion/renderer':
         specifier: ^4.0.0
         version: 4.0.550(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@videostudio/shared':
+        specifier: workspace:*
+        version: link:../shared
       react:
         specifier: ^19.0.0
         version: 19.3.1
@@ -3874,13 +3886,13 @@ snapshots:
       '@remotion/timeline-utils': 4.0.550(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@rspack/core': 2.3.0
       '@rspack/plugin-react-refresh': 2.0.2(@rspack/core@2.3.0)(react-refresh@0.18.0)
-      css-loader: 7.1.4(@rspack/core@2.3.0)(webpack@5.105.0(postcss@8.5.35))
+      css-loader: 7.1.4(@rspack/core@2.3.0)(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35))
       esbuild: 0.28.1
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       react-refresh: 0.18.0
       remotion: 4.0.550(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      style-loader: 4.0.0(webpack@5.105.0(postcss@8.5.35))
+      style-loader: 4.0.0(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35))
       webpack: 5.105.0(esbuild@0.28.1)(postcss@8.5.35)
     transitivePeerDependencies:
       - '@minify-html/node'
@@ -4800,7 +4812,7 @@ snapshots:
       shebang-command: 2.0.0
       which: 2.0.2
 
-  css-loader@7.1.4(@rspack/core@2.3.0)(webpack@5.105.0(postcss@8.5.35)):
+  css-loader@7.1.4(@rspack/core@2.3.0)(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35)):
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.35)
       postcss: 8.5.35
@@ -5754,7 +5766,7 @@ snapshots:
 
   scheduler@0.28.0: {}
 
-  schema-utils@4.8.7(webpack@5.105.0(postcss@8.5.35)):
+  schema-utils@4.8.7(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
@@ -5879,7 +5891,7 @@ snapshots:
     dependencies:
       js-tokens: 9.0.1
 
-  style-loader@4.0.0(webpack@5.105.0(postcss@8.5.35)):
+  style-loader@4.0.0(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35)):
     dependencies:
       webpack: 5.105.0(esbuild@0.28.1)(postcss@8.5.35)
 
@@ -5948,11 +5960,11 @@ snapshots:
       inherits: 2.0.4
       readable-stream: 3.6.2
 
-  terser-webpack-plugin@5.6.1(esbuild@0.28.1)(postcss@8.5.35)(webpack@5.105.0(postcss@8.5.35)):
+  terser-webpack-plugin@5.6.1(esbuild@0.28.1)(postcss@8.5.35)(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
-      schema-utils: 4.8.7(webpack@5.105.0(postcss@8.5.35))
+      schema-utils: 4.8.7(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35))
       terser: 5.51.4
       webpack: 5.105.0(esbuild@0.28.1)(postcss@8.5.35)
     optionalDependencies:
@@ -6131,9 +6143,9 @@ snapshots:
       loader-runner: 4.3.2
       mime-types: 2.1.35
       neo-async: 2.6.2
-      schema-utils: 4.8.7(webpack@5.105.0(postcss@8.5.35))
+      schema-utils: 4.8.7(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35))
       tapable: 2.3.6
-      terser-webpack-plugin: 5.6.1(esbuild@0.28.1)(postcss@8.5.35)(webpack@5.105.0(postcss@8.5.35))
+      terser-webpack-plugin: 5.6.1(esbuild@0.28.1)(postcss@8.5.35)(webpack@5.105.0(esbuild@0.28.1)(postcss@8.5.35))
       watchpack: 2.8.0
       webpack-sources: 3.8.0
     transitivePeerDependencies:

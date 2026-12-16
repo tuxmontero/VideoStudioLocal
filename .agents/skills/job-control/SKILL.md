@@ -30,6 +30,7 @@ Lee de stdout pares `clave=valor`; `out_time_us` (o `out_time_ms`) dividido por 
 - Reanudar: `SIGCONT`.
 - Cancelar: si estaba pausado, **primero `SIGCONT`** (un proceso detenido no atiende `SIGTERM`), luego `SIGTERM` al grupo; si a los 3 s sigue vivo, `SIGKILL`; después limpieza de temporales.
 - Pausar un job `queued` no toca ningún proceso: se salta el despacho y al reanudar vuelve a `queued`.
+- `export_video` es pausable: cambia entre proceso hijo de Remotion y FFmpeg dentro del mismo job; cada etapa registra sus controles con `registerProcess`.
 - `init: true` en compose evita zombis y propaga señales correctamente.
 
 ## Carriles

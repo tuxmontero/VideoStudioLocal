@@ -13,14 +13,18 @@ import { createLogger } from './logging.js';
 import { openDatabase, type Db } from './db/client.js';
 import { defaultMigrationsDir, runMigrations } from './db/migrate.js';
 import { createCutsRepo } from './db/edl-cuts.js';
+import { createExportsRepo } from './db/exports.js';
 import { createHardwareRepo } from './db/hardware.js';
 import { createJobsRepo } from './db/jobs.js';
+import { createOutputSettingsRepo } from './db/output-settings.js';
 import { createProjectsRepo } from './db/projects.js';
 import { createSilencesRepo } from './db/silences.js';
+import { createSubtitleStylesRepo } from './db/subtitle-styles.js';
 import { createTranscriptsRepo } from './db/transcripts.js';
 import { createVersionsRepo } from './db/versions.js';
 import { createVideosRepo } from './db/videos.js';
 import { createFfprobe } from './media/ffprobe.js';
+import { registerExportRoutes } from './routes/exports.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerHardwareRoutes } from './routes/hardware.js';
 import { registerJobRoutes } from './routes/jobs.js';
@@ -33,7 +37,11 @@ import { JobRunner } from './services/jobs.js';
 import { LaneScheduler } from './services/lane-scheduler.js';
 import { createPrepareVideoHandler } from './services/prepare-video.js';
 import { ProjectService } from './services/projects.js';
+import { createExportHandler, ExportsService } from './services/exports.js';
+import { OutputService } from './services/output.js';
+import { RemotionRenderWorker } from './services/render-worker-client.js';
 import { createDetectSilenceHandler } from './services/silence.js';
+import { SubtitleStylesService } from './services/subtitle-styles.js';
 import { createTranscribeHandler } from './services/transcribe.js';
 import { TranscriptService } from './services/transcripts.js';
 import { VideoService } from './services/videos.js';
@@ -87,6 +95,9 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const versionsRepo = createVersionsRepo(db);
   const silencesRepo = createSilencesRepo(db);
   const transcriptsRepo = createTranscriptsRepo(db);
+  const exportsRepo = createExportsRepo(db);
+  const outputSettingsRepo = createOutputSettingsRepo(db);
+  const subtitleStylesRepo = createSubtitleStylesRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -128,6 +139,34 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     client: whisper,
     logger,
   });
+  const outputs = new OutputService({
+    config,
+    outputs: outputSettingsRepo,
+    projects: projectsRepo,
+    logger,
+  });
+  const styles = new SubtitleStylesService(subtitleStylesRepo);
+  const exportsService = new ExportsService({
+    config,
+    projects: projectsRepo,
+    cuts: cutsRepo,
+    videos: videosRepo,
+    transcripts: transcriptsRepo,
+    exports: exportsRepo,
+    outputs,
+    jobsRepo,
+    logger,
+  });
+  const renderWorker = new RemotionRenderWorker({ logger });
+  const exportVideo = createExportHandler({
+    config,
+    exports: exportsRepo,
+    jobsRepo,
+    ffmpeg,
+    probe: ffprobe,
+    renderWorker,
+    logger,
+  });
   const detectSilence = createDetectSilenceHandler({
     config,
     projects: projectsRepo,
@@ -155,6 +194,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
       prepare_video: prepareVideo,
       detect_silence: detectSilence,
       transcribe,
+      export_video: exportVideo,
     },
     // La detección solo decodifica audio y la transcripción es un flujo HTTP:
     // ninguno reserva carril de encoder. Una sola transcripción a la vez (VRAM).
@@ -165,6 +205,19 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
           return { ok: false, reason: 'lanes-busy', detail: 'Ya hay una transcripción en curso.' };
         }
         return { ok: true, decision: null };
+      }
+      if (job.type === 'export_video') {
+        return planEncoder(
+          {
+            kind: 'export',
+            codec: 'h264',
+            quality: 23,
+            forceCpu: config.FORCE_CPU,
+          },
+          hardware.capabilities(),
+          hardware.lanes(),
+          scheduler.snapshot(),
+        );
       }
       return planEncoder(
         proxyRequest,
@@ -237,6 +290,16 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   registerHardwareRoutes(app, { hardware, logger });
   registerVideoRoutes(app, { config, videos, transcripts, jobsRepo, jobs });
   registerProjectRoutes(app, { projects, jobsRepo, jobs });
+  registerExportRoutes(app, {
+    config,
+    rootDir: config.DATA_DIR,
+    exports: exportsService,
+    outputs,
+    styles,
+    projects,
+    probe: ffprobe,
+    jobs,
+  });
   registerJobRoutes(app, { jobsRepo, jobs });
 
   // --- WebSocket: progreso de jobs y eventos en vivo -------------------------
@@ -291,6 +354,27 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     maxAge: '1h',
   });
 
+  // --- Originales (solo el render de Remotion los lee) y exports finales ----
+  mkdirSync(join(config.DATA_DIR, 'uploads'), { recursive: true });
+  mkdirSync(join(config.DATA_DIR, 'exports'), { recursive: true });
+  await app.register(fastifyStatic, {
+    root: join(config.DATA_DIR, 'uploads'),
+    prefix: '/original/',
+    decorateReply: false,
+    index: false,
+    list: false,
+    cacheControl: false,
+  });
+  await app.register(fastifyStatic, {
+    root: join(config.DATA_DIR, 'exports'),
+    prefix: '/exports/',
+    decorateReply: false,
+    index: false,
+    list: false,
+    cacheControl: true,
+    maxAge: '1h',
+  });
+
   if (existsSync(join(PUBLIC_DIR, 'index.html'))) {
     app.setNotFoundHandler((request, reply) => {
       const url = request.raw.url ?? '/';
@@ -307,6 +391,10 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
 
   // --- Ciclo de vida --------------------------------------------------------
   app.addHook('onReady', async () => {
+    const orphanExports = exportsRepo.markOrphansInterrupted();
+    if (orphanExports > 0) {
+      logger.warn({ orphanExports }, 'exports interrumpidos por reinicio marcados');
+    }
     jobs.start();
     hardware.ensureProbe();
   });

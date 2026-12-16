@@ -27,8 +27,13 @@ RUN --mount=type=cache,target=/pnpm-store \
     pnpm config set store-dir /pnpm-store && pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm --filter @videostudio/shared build \
+ && pnpm --filter @videostudio/remotion build \
  && pnpm --filter @videostudio/server build \
  && pnpm --filter @videostudio/web build
+
+# Chrome Headless Shell que usa @remotion/renderer (se cachea en el proyecto
+# más cercano a cwd: packages/remotion/node_modules/.remotion).
+RUN pnpm --filter @videostudio/remotion exec remotion browser ensure
 
 # Paquete autocontenido: dist + node_modules reales (pnpm usa symlinks, así que
 # copiar apps/server/node_modules a mano dejaría enlaces roto).
@@ -74,7 +79,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libcups2t64 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 \
       libxfixes3 libxrandr2 libxext6 libx11-6 libxcb1 libxshmfence1 \
       libpango-1.0-0 libcairo2 libasound2t64 libatspi2.0-0t64 \
-      fonts-liberation fonts-noto-color-emoji libvulkan1 \
+      libxss1 libxtst6 libxi6 \
+      fonts-liberation fonts-noto-color-emoji fonts-inter libvulkan1 \
  && rm -rf /var/lib/apt/lists/* \
  && ldconfig
 
@@ -102,6 +108,9 @@ RUN set -eux; \
 WORKDIR /app
 COPY --from=build /out ./
 COPY --from=build /repo/apps/web/dist ./public
+# Chrome Headless Shell de Remotion: el worker lo busca en /app/node_modules/.remotion
+COPY --from=build /repo/packages/remotion/node_modules/.remotion ./node_modules/.remotion
+RUN chmod -R a+rX /app/node_modules/.remotion
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/healthcheck-app.sh /usr/local/bin/healthcheck-app.sh
 COPY scripts/gpu-probe.sh /usr/local/bin/gpu-probe.sh
