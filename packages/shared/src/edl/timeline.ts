@@ -160,6 +160,36 @@ export function mapOutputToSource(timeline: Timeline, outputMs: number): number 
 }
 
 /**
+ * Convierte un rango de origen en su ventana visible en la salida. Si el
+ * rango cruza cortes, se queda con el mínimo inicio y máximo fin de los tramos
+ * conservados (en la salida el hueco cortado no existe). Devuelve null si el
+ * rango entero cae en cortes activos.
+ */
+export function mapRangeToOutput(
+  timeline: Timeline,
+  sourceInMs: number,
+  sourceOutMs: number,
+): { startMs: number; endMs: number } | null {
+  const inMs = Math.max(0, Math.min(sourceInMs, timeline.sourceDurationMs));
+  const outMs = Math.max(0, Math.min(sourceOutMs, timeline.sourceDurationMs));
+  if (outMs <= inMs) return null;
+
+  let start = Number.POSITIVE_INFINITY;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const segment of timeline.segments) {
+    const overlapIn = Math.max(inMs, segment.sourceInMs);
+    const overlapOut = Math.min(outMs, segment.sourceOutMs);
+    if (overlapOut <= overlapIn) continue;
+    const mappedStart = segment.outputInMs + (overlapIn - segment.sourceInMs);
+    const mappedEnd = segment.outputInMs + (overlapOut - segment.sourceInMs);
+    if (mappedStart < start) start = mappedStart;
+    if (mappedEnd > end) end = mappedEnd;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  return { startMs: Math.round(start), endMs: Math.round(end) };
+}
+
+/**
  * ¿Un rango de origen ha desaparecido por completo de la salida?
  * Se usa para marcar overlays "huérfanos" tras un corte, nunca para borrarlos.
  * Un rango totalmente cubierto por cortes activos devuelve `true`.

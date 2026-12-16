@@ -207,3 +207,40 @@ Objetivo: `input_i` entre −15 y −13 LUFS. El AAC puede subir un poco el true
 Un export activo (`queued`, `running`, `paused`) no se borra: primero `Cancelar` en la UI o
 `POST /api/jobs/:id/cancel`. Pausar durante `render` congela el grupo de procesos (Chrome +
 Node) y durante `audio`/`encode` congela FFmpeg; el progreso no avanza mientras está pausado.
+
+## La subida de un medio falla o se rechaza
+
+- Duplicado: mismo SHA-256 que un medio existente → `409` con `mediaId`. No hace falta
+  subirlo dos veces.
+- Formatos válidos: imágenes `png jpg jpeg webp gif` (sin SVG) y vídeos
+  `mp4 mov m4v webm`. Cualquier otro → `400`. Máximo 200 MB.
+- La miniatura la genera FFmpeg un fotograma (`temp/media-<id>-thumb.jpg`); si falla, la
+  subida devuelve `422` y limpia el temporal. Para vídeos muy raros sin fotograma al
+  inicio, reconvierte a MP4 H.264 estándar antes de subirlo.
+- Borrar un medio usado por un overlay devuelve `409` con el número de overlays; borra o
+  reancla esos overlays primero.
+
+## Un overlay aparece como huérfano
+
+Es intencionado: nunca se borra solo. Razones posibles:
+- `anchor_cut`: su rango de origen cae entero dentro de cortes activos. Desactiva el
+  corte o edita el ancla del overlay (reanclar) para recuperarlo.
+- `media_missing`: el medio ya no existe (por ejemplo al restaurar una versión antigua
+  cuyo medio se borró).
+- `anchor_missing`: el ancla no tiene rango válido o la transcripción ya no permite
+  resolverla ni con el respaldo temporal.
+
+Al re-transcribir se usan los índices de palabra actuales si solapan con el rango de
+origen guardado; si no, se conserva el rango guardado. Tras guardar una transcripción se
+refrescan los flags automáticamente.
+
+## La preview no muestra un overlay pero el export sí (o al revés)
+
+Ambos usan `buildExportProps()` y `VideoComposition`. Comprueba que:
+1. el overlay no está huérfano y su ventana de salida no es `null`;
+2. el medio existe y la ruta `/library/...` responde (en render el worker usa
+   `http://127.0.0.1:3000/library/...`, así que el servidor debe seguir sirviendo durante
+   el job);
+3. el layout `split_top`/`split_bottom` espera al overlay en la mitad correspondiente y
+   reencuadra el vídeo base en la otra; en `pip` la esquina por defecto es arriba a la
+   derecha.

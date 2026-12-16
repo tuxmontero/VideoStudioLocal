@@ -3,6 +3,8 @@ import type { Logger } from 'pino';
 import { openDatabase, type Db } from '../src/db/client.js';
 import { createCutsRepo, type CutsRepo } from '../src/db/edl-cuts.js';
 import { createProjectsRepo, type ProjectsRepo } from '../src/db/projects.js';
+import { createMediaRepo } from '../src/db/media.js';
+import { createOverlaysRepo } from '../src/db/overlays.js';
 import { createSilencesRepo, type SilencesRepo } from '../src/db/silences.js';
 import { createTranscriptsRepo } from '../src/db/transcripts.js';
 import { createVersionsRepo, type VersionsRepo } from '../src/db/versions.js';
@@ -63,6 +65,8 @@ const setup = (durationMs = 10_000): Fixture => {
     versions,
     silences,
     transcripts: createTranscriptsRepo(db),
+    overlays: createOverlaysRepo(db),
+    media: createMediaRepo(db),
     videos,
     logger,
   });

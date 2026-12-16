@@ -4,6 +4,7 @@ import {
   BulkToggleCutsBodySchema,
   CreateCutBodySchema,
   CreateProjectBodySchema,
+  CreateOverlayBodySchema,
   CutBatchResponseSchema,
   CutFromFillersBodySchema,
   CutFromTextBodySchema,
@@ -14,6 +15,7 @@ import {
   SilenceApplyBodySchema,
   SilenceDetectBodySchema,
   UpdateCutBodySchema,
+  UpdateOverlayBodySchema,
   UpdateProjectBodySchema,
 } from '@videostudio/shared';
 import type { JobsRepo } from '../db/jobs.js';
@@ -27,8 +29,8 @@ interface ProjectDeps {
 }
 
 /** El contrato zod es también el de salida: si algo no encaja, falla aquí. */
-const detailOf = (service: ProjectService, id: string) =>
-  ProjectDetailSchema.parse(service.detail(id));
+const detailOf = (service: ProjectService, id: string, detail?: unknown) =>
+  ProjectDetailSchema.parse(detail ?? service.detail(id));
 
 export function registerProjectRoutes(app: FastifyInstance, deps: ProjectDeps): void {
   const { projects, jobsRepo, jobs } = deps;
@@ -103,6 +105,33 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectDeps): 
     const body = CutFromFillersBodySchema.parse(request.body ?? {});
     const result = projects.removeFillers(id, body);
     return CutBatchResponseSchema.parse(result);
+  });
+
+  // --- Overlays y anotaciones (F4b) ----------------------------------------
+
+  app.get('/api/projects/:id/overlays', async (request) => {
+    const { id } = request.params as { id: string };
+    const data = projects.overlays(id);
+    return { data, total: data.length };
+  });
+
+  app.post('/api/projects/:id/overlays', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = CreateOverlayBodySchema.parse(request.body);
+    const detail = projects.createOverlay(id, body);
+    return reply.code(201).send(ProjectDetailSchema.parse(detail));
+  });
+
+  app.patch('/api/projects/:id/overlays/:overlayId', async (request) => {
+    const { id, overlayId } = request.params as { id: string; overlayId: string };
+    const body = UpdateOverlayBodySchema.parse(request.body);
+    return detailOf(projects, id, projects.updateOverlay(id, overlayId, body));
+  });
+
+  app.delete('/api/projects/:id/overlays/:overlayId', async (request) => {
+    const { id, overlayId } = request.params as { id: string; overlayId: string };
+    projects.deleteOverlay(id, overlayId);
+    return detailOf(projects, id);
   });
 
   // --- Silencios -----------------------------------------------------------

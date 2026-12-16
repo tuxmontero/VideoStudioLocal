@@ -15,3 +15,6 @@ export * from './subtitles/captions.js';
 export * from './audio/settings.js';
 export * from './audio/loudnorm.js';
 export * from './export/props.js';
+export * from './schemas/media.js';
+export * from './schemas/overlays.js';
+export * from './overlays/resolve.js';

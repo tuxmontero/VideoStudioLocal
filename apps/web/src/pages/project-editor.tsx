@@ -20,6 +20,7 @@ import {
   type SilencePreset,
 } from '@videostudio/shared';
 import { ExportPanel } from '@/components/export-panel';
+import { OverlayPanel } from '@/components/overlay-panel';
 import { TranscriptPanel } from '@/components/transcript-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -87,6 +88,19 @@ function Timeline({
             style={{
               left: `${pct(cut.sourceInMs)}%`,
               width: `${pct(cut.sourceOutMs - cut.sourceInMs)}%`,
+            }}
+          />
+        ))}
+      {detail.overlays
+        .filter((overlay) => !overlay.orphaned)
+        .map((overlay) => (
+          <div
+            key={`overlay-${overlay.id}`}
+            title={`Overlay · ${formatTime(overlay.sourceStartMs)} → ${formatTime(overlay.sourceEndMs)}`}
+            className="absolute top-0 h-2 bg-primary/80"
+            style={{
+              left: `${pct(overlay.sourceStartMs)}%`,
+              width: `${pct(overlay.sourceEndMs - overlay.sourceStartMs)}%`,
             }}
           />
         ))}
@@ -328,6 +342,15 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
       words: transcript.data?.words ?? [],
       subtitlesEnabled: outputSettings.data?.subtitlesEnabled ?? false,
       style: outputSettings.data?.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
+      overlays: detail.overlays.map((overlay) => ({
+        id: overlay.id,
+        kind: overlay.kind,
+        mediaPath: overlay.media?.path ?? null,
+        mediaDurationMs: overlay.media?.durationMs ?? null,
+        outputWindow: overlay.outputWindow,
+        orphaned: overlay.orphaned,
+        config: overlay.config,
+      })),
     });
   }, [detail, transcript.data, outputSettings.data]);
 
@@ -666,6 +689,15 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
               )}
             </CardContent>
           </Card>
+
+          <OverlayPanel
+            projectId={projectId}
+            videoId={detail.videoId}
+            detail={detail}
+            currentMs={currentMs}
+            onProjectUpdated={applyDetail}
+            onMessage={setMessage}
+          />
 
           <Card>
             <CardHeader>

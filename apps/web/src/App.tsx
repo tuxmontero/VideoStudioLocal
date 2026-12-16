@@ -5,6 +5,7 @@ import { useHashRoute } from '@/lib/router';
 import { Layout } from '@/components/layout';
 import Dashboard from '@/pages/dashboard';
 import Hardware from '@/pages/hardware';
+import Media from '@/pages/media';
 import ProjectEditor from '@/pages/project-editor';
 import Projects from '@/pages/projects';
 import Videos from '@/pages/videos';
@@ -27,6 +28,8 @@ function Router() {
         <Projects />
       ) : path === '/hardware' ? (
         <Hardware />
+      ) : path === '/media' ? (
+        <Media />
       ) : path === '/videos' ? (
         <Videos />
       ) : (

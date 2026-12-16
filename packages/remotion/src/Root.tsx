@@ -14,6 +14,7 @@ const defaultProps: ExportProps = {
   style: DEFAULT_SUBTITLE_STYLE,
   background: '#000000',
   muted: false,
+  overlays: [],
 };
 
 export const RemotionRoot: FC = () => {

@@ -9,7 +9,9 @@ import { openDatabase, type Db } from '../src/db/client.js';
 import { createCutsRepo, type CutsRepo } from '../src/db/edl-cuts.js';
 import { createExportsRepo, type ExportsRepo } from '../src/db/exports.js';
 import { createJobsRepo, type JobsRepo } from '../src/db/jobs.js';
+import { createMediaRepo, type MediaRepo } from '../src/db/media.js';
 import { createOutputSettingsRepo } from '../src/db/output-settings.js';
+import { createOverlaysRepo, type OverlaysRepo } from '../src/db/overlays.js';
 import { createProjectsRepo, type ProjectsRepo } from '../src/db/projects.js';
 import { createSilencesRepo } from '../src/db/silences.js';
 import { createTranscriptsRepo, type TranscriptsRepo } from '../src/db/transcripts.js';
@@ -56,6 +58,8 @@ interface Fixture {
   cuts: CutsRepo;
   videos: VideosRepo;
   transcripts: TranscriptsRepo;
+  overlays: OverlaysRepo;
+  media: MediaRepo;
   exports: ExportsRepo;
   jobsRepo: JobsRepo;
   outputs: OutputService;
@@ -74,6 +78,8 @@ const setup = (): Fixture => {
   const exports = createExportsRepo(db);
   const jobsRepo = createJobsRepo(db);
   const outputsRepo = createOutputSettingsRepo(db);
+  const overlays = createOverlaysRepo(db);
+  const media = createMediaRepo(db);
 
   videos.insert({
     id: VIDEO_ID,
@@ -101,6 +107,8 @@ const setup = (): Fixture => {
     cuts,
     videos,
     transcripts,
+    overlays,
+    media,
     exports,
     outputs,
     jobsRepo,
@@ -115,6 +123,8 @@ const setup = (): Fixture => {
     cuts,
     videos,
     transcripts,
+    overlays,
+    media,
     exports,
     jobsRepo,
     outputs,
@@ -351,6 +361,60 @@ describe('OutputService y ExportsService', () => {
     };
     expect(params2.subtitlesEnabled).toBe(true);
     expect(params2.words).toHaveLength(2);
+  });
+
+  it('el snapshot del export incluye los overlays resueltos', () => {
+    fixture.media.insert({
+      id: 'media-1',
+      kind: 'image',
+      originalName: 'logo.png',
+      path: 'media/library/media-1/asset.png',
+      thumbPath: 'media/library/media-1/thumb.jpg',
+      mime: 'image/png',
+      width: 1080,
+      height: 1920,
+      durationMs: null,
+      sizeBytes: 512,
+      sha256: 'b'.repeat(64),
+    });
+    fixture.overlays.insert({
+      id: 'ov-1',
+      projectId,
+      kind: 'image',
+      mediaId: 'media-1',
+      label: 'Logo',
+      anchorKind: 'time',
+      wordStartIdx: null,
+      wordEndIdx: null,
+      sourceStartMs: 100,
+      sourceEndMs: 1100,
+      configJson: JSON.stringify({
+        layout: 'pip',
+        rect: null,
+        corner: 'tr',
+        opacity: 1,
+        animation: 'fade',
+        animationMs: 300,
+        loop: false,
+        zIndex: 10,
+      }),
+    });
+    const created = fixture.service.createQueued(projectId);
+    const params = JSON.parse(fixture.exports.params(created.exportId) ?? '{}') as {
+      overlays: Array<{
+        id: string;
+        mediaPath: string | null;
+        outputWindow: { startMs: number; endMs: number } | null;
+        orphaned: boolean;
+      }>;
+    };
+    expect(params.overlays).toHaveLength(1);
+    expect(params.overlays[0]).toMatchObject({
+      id: 'ov-1',
+      mediaPath: 'media/library/media-1/asset.png',
+      outputWindow: { startMs: 100, endMs: 1100 },
+      orphaned: false,
+    });
   });
 
   it('sin transcripción con subtítulos activos devuelve 422', () => {

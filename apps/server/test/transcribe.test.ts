@@ -6,6 +6,8 @@ import type { Job, JobType, WhisperWord } from '@videostudio/shared';
 import { openDatabase, type Db } from '../src/db/client.js';
 import { createCutsRepo } from '../src/db/edl-cuts.js';
 import { createJobsRepo, type JobsRepo } from '../src/db/jobs.js';
+import { createMediaRepo } from '../src/db/media.js';
+import { createOverlaysRepo } from '../src/db/overlays.js';
 import { createProjectsRepo } from '../src/db/projects.js';
 import { createSilencesRepo } from '../src/db/silences.js';
 import { createTranscriptsRepo, type TranscriptsRepo } from '../src/db/transcripts.js';
@@ -150,6 +152,8 @@ describe('Job transcribe', () => {
       versions: createVersionsRepo(db),
       silences: createSilencesRepo(db),
       transcripts,
+      overlays: createOverlaysRepo(db),
+      media: createMediaRepo(db),
       videos,
       logger,
     });

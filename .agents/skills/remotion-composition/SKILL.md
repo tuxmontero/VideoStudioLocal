@@ -10,8 +10,9 @@ description: Composición 9:16 de Video Studio en Remotion (subtítulos, overlay
 - `packages/remotion/src/entry.ts` registra `Root.tsx`, que da de alta `VerticalMonologue`.
 - 1080×1920, 30 fps. El tamaño y el fps NO se negocian: Instagram/TikTok/Shorts ya están normalizados.
 - La duración se calcula con `calculateMetadata` a partir de `props.durationInFrames`, derivada de la EDL por `buildExportProps()`; nunca se hardcodea.
-- Props (`ExportProps` en `packages/shared/src/export/props.ts`): `segments` (src, sourceStartFrame, durationInFrames, fromFrame), `captions` (cues en tiempo de salida), `style` (`SubtitleStyle`), `subtitlesEnabled`, `background`, `muted`. Los overlays de F4b añadirán más campos.
-- La composición usa `<OffthreadVideo>` por segmento en `<Sequence>` y `CaptionOverlay` para los subtítulos. En el render final el vídeo va `muted` y el audio se muxea aparte.
+- Props (`ExportProps` en `packages/shared/src/export/props.ts`): `segments` (src, sourceStartFrame, durationInFrames, fromFrame), `captions` (cues en tiempo de salida), `style` (`SubtitleStyle`), `subtitlesEnabled`, `background`, `muted`, `overlays` (`RenderOverlay[]`: mediaUrl, fromFrame/durationInFrames, config de layout/rect/anotación).
+- Orden de capas: vídeo base → `OverlayLayer` (media y `AnnotationShape` SVG) → `CaptionOverlay`. Con `split_top`/`split_bottom` activo, `VideoComposition` reencuadra el vídeo base en la mitad opuesta.
+- Las URLs de medios de overlay son `/library/...` en preview y `http://127.0.0.1:<puerto>/library/...` en render (`/original/...` para el vídeo base). Los vídeos overlay van `muted` y el audio solo está en la pista mezclada por FFmpeg.
 
 ## Paridad preview ↔ render
 

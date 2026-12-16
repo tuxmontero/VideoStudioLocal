@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { SILENCE_PRESET_NAMES } from '../edl/silence.js';
 import { CUT_REASONS } from '../edl/timeline.js';
 import { VideoSchema } from './videos.js';
+import { OverlaySchema } from './overlays.js';
 
 export const CutReasonSchema = z.enum(CUT_REASONS);
 export const SilencePresetSchema = z.enum(SILENCE_PRESET_NAMES);
@@ -58,6 +59,7 @@ export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 export const ProjectDetailSchema = ProjectSchema.extend({
   video: VideoSchema,
   cuts: z.array(EdlCutSchema),
+  overlays: z.array(OverlaySchema).default([]),
   timeline: TimelineSchema,
 });
 export type ProjectDetail = z.infer<typeof ProjectDetailSchema>;
@@ -157,6 +159,7 @@ export const ProjectVersionSchema = z.object({
   parentId: z.string().nullable(),
   label: z.string().nullable(),
   cutCount: z.number().int().min(0),
+  overlayCount: z.number().int().min(0).default(0),
   createdAt: z.number().int(),
 });
 export type ProjectVersion = z.infer<typeof ProjectVersionSchema>;

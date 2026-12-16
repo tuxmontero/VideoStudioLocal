@@ -47,7 +47,8 @@ F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y ampl�
 `jobs` con el estado `paused` y `paused_at`; F3 añade `transcripts` y
 `transcript_words` (índice de palabras en source time y marca de muletilla); F4 añade
 `subtitle_styles`, `project_output_settings` (subtítulos y audio por proyecto) y
-`exports`.
+`exports`; F4b añade `media_assets` (biblioteca de imágenes/clips) y `edl_overlays`
+(overlays de medios y anotaciones vectoriales en source time).
 
 ## Pipeline de F1
 
@@ -171,6 +172,39 @@ proyecto ──▶ snapshot params (timeline + estilo + audio + palabras + músi
   Shell en `/app/node_modules/.remotion` (caché que busca Remotion desde `cwd=/app`) y
   `fonts-inter`.
 
+## Pipeline de F4b
+
+```
+media_assets (imagen/clip en media/library/<id>/)
+        │
+proyecto ──▶ edl_overlays (ancla tiempo | palabras, source time)
+        │        │
+        │        ├─ computeOverlayState() ──▶ ventana de salida | huérfano (anchor_cut/media_missing/anchor_missing)
+        │        └─ snapshot v2 { cuts, overlays } ──▶ edl_versions
+        ▼
+buildExportProps() ──▶ RenderOverlay[] (frames de salida, URLs /library)
+        ├─ MonologuePlayer (preview)
+        └─ render-worker (export): OverlayLayer + AnnotationShape + CaptionOverlay
+```
+
+- **Biblioteca**: `media/library/<id>/` con `asset.<ext>` y `thumb.jpg`; servida en
+  solo lectura por `/library/` con Range. Subida con SHA-256 único, ffprobe y miniatura
+  (FFmpeg un fotograma); borrar está bloqueado con `409` si algún overlay la usa.
+- **Overlays en source time**: `edl_overlays` + `config_json` validado por zod
+  (`MediaOverlayConfig` o `AnnotationConfig`). Layouts `fullscreen`, `pip`,
+  `split_top`, `split_bottom` y `free`; animaciones `none`/`fade`/`slide_up`/`pop`;
+  anotaciones SVG `arrow`, `circle`, `rectangle`, `underline`, `highlight`.
+- **Huérfanos**: `refreshOrphanFlagsForProject()` recalcula en cada mutación de cortes,
+  restauración y guardado de transcripción; `computeOverlayState()` vuelve a resolver
+  anclas de palabras por tiempo guardado si se re-transcribe. Nunca se borran solos.
+- **Snapshot de versiones v2**: `{ version: 2, cuts, overlays }`; los snapshots F2–F4
+  (array) se leen como cortes sin overlays.
+- **Composición**: `OverlayLayer` pinta media (Img/OffthreadVideo con Loop) y
+  anotaciones; cuando hay un split activo, `VideoComposition` reencuadra el vídeo base en
+  la mitad opuesta. Orden: base → overlays → anotaciones → subtítulos. El export guarda
+  los overlays resueltos en `params_json` y el render los pide por
+  `http://127.0.0.1:PORT/library/...`. Sin audio de clips overlay (decisión de F4b).
+
 ## API y eventos
 
 | Ruta | Uso |
@@ -204,6 +238,10 @@ proyecto ──▶ snapshot params (timeline + estilo + audio + palabras + músi
 | `POST /api/projects/:id/exports` | encola `export_video` (202); 409 en curso, 422 sin tramos/transcripción |
 | `GET /api/projects/:id/exports` · `GET/DELETE /api/exports/:id` | historial, detalle y borrado (fichero incluido) |
 | `GET /exports/*` · `GET /original/*` | MP4 finales y originales en solo lectura (local) |
+| `GET/POST /api/media` · `GET/DELETE /api/media/:id` | biblioteca de imágenes/clips (409 duplicado o en uso) |
+| `GET /library/*` | medios de la biblioteca en solo lectura con `Range` |
+| `GET/POST /api/projects/:id/overlays` | lista con ventana/estado; alta (imagen, vídeo o anotación) |
+| `PATCH/DELETE /api/projects/:id/overlays/:overlayId` | editar, reanclar o borrar; versiona cortes + overlays |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
@@ -234,6 +272,9 @@ SWR ni fetch suelto en componentes.
 | subtítulos y props de export | `packages/shared/src/subtitles/`, `export/props.ts` |
 | cadena de audio y job de export | `apps/server/src/services/audio-chain.ts`, `exports.ts`, `render-worker-client.ts` |
 | composición, preview y render-worker | `packages/remotion/src/` |
+| biblioteca de medios y ficheros | `apps/server/src/services/media.ts`, `media/library/` |
+| overlays, anclas y huérfanos | `packages/shared/src/overlays/resolve.ts`, `apps/server/src/services/projects.ts` |
+| capas de overlay/anotación | `packages/remotion/src/OverlayLayer.tsx`, `AnnotationLayer.tsx` |
 | API y eventos | `apps/server/src/app.ts`, `routes/`, `ws/` |
 | panel | `apps/web/src/pages/`, `components/ui/` |
 | composición 9:16 | `packages/remotion/src/` |

@@ -14,6 +14,8 @@ interface TranscribeDeps {
   transcripts: TranscriptsRepo;
   client: WhisperClient;
   logger: Logger;
+  /** Tras guardar, refresca overlays anclados a palabras (F4b). */
+  onTranscriptSaved?: (videoId: string) => void;
 }
 
 interface TranscribePayload {
@@ -64,6 +66,12 @@ export function createTranscribeHandler(deps: TranscribeDeps): JobHandler {
       durationMs: result.durationMs || video.durationMs || 0,
       words: result.words.map((word, index) => ({ ...word, isFiller: flags[index] ?? false })),
     });
+
+    try {
+      deps.onTranscriptSaved?.(video.id);
+    } catch (error) {
+      deps.logger.warn({ videoId: video.id, error: String(error) }, 'no se refrescaron los overlays');
+    }
 
     ctx.progress(100, 'listo');
     deps.logger.info(

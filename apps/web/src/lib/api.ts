@@ -4,6 +4,8 @@ import {
   HardwareStateSchema,
   JobListSchema,
   JobSchema,
+  MediaAssetSchema,
+  MediaListSchema,
   MusicUploadResponseSchema,
   OutputSettingsSchema,
   ProjectDetailSchema,
@@ -12,10 +14,12 @@ import {
   VideoListSchema,
   VideoSchema,
   type AudioSettings,
+  type CreateOverlayBody,
   type ExportRecord,
   type HardwareState,
   type Job,
   type LaneConfig,
+  type MediaAsset,
   type OutputSettings,
   type ProjectDetail,
   type ProjectSummary,
@@ -25,6 +29,7 @@ import {
   type SubtitleStyle,
   type SubtitleStyleRecord,
   type Transcript,
+  type UpdateOverlayBody,
   type Video,
 } from '@videostudio/shared';
 
@@ -441,4 +446,76 @@ export async function getExports(projectId: string): Promise<ExportRecord[]> {
 
 export async function deleteExport(id: string): Promise<void> {
   await request(`/exports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// --- Biblioteca de medios y overlays (F4b) ----------------------------------
+
+export async function getMediaAssets(
+  page = 1,
+  pageSize = 100,
+  kind?: 'image' | 'video',
+): Promise<{ data: MediaAsset[]; total: number }> {
+  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (kind) query.set('kind', kind);
+  const body = MediaListSchema.parse(await request(`/media?${query.toString()}`));
+  return { data: body.data, total: body.total };
+}
+
+export async function uploadMediaAsset(file: File): Promise<MediaAsset> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch('/api/media', { method: 'POST', body: form });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    let details: Record<string, unknown> = {};
+    try {
+      const body = (await response.json()) as { error?: string } & Record<string, unknown>;
+      message = body.error ?? message;
+      details = body;
+    } catch {
+      // sin JSON
+    }
+    const error = new Error(message) as Error & { details?: Record<string, unknown> };
+    error.details = details;
+    throw error;
+  }
+  return MediaAssetSchema.parse(await response.json());
+}
+
+export async function deleteMediaAsset(id: string): Promise<void> {
+  await request(`/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function createOverlay(
+  projectId: string,
+  body: CreateOverlayBody,
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/overlays`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function updateOverlay(
+  projectId: string,
+  overlayId: string,
+  body: UpdateOverlayBody,
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/overlays/${encodeURIComponent(overlayId)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  );
+}
+
+export async function deleteOverlay(projectId: string, overlayId: string): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/overlays/${encodeURIComponent(overlayId)}`,
+      { method: 'DELETE' },
+    ),
+  );
 }

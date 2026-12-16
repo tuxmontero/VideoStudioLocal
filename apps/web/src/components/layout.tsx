@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
-import { Activity, Cpu, Film, Scissors } from 'lucide-react';
+import { Activity, Cpu, Film, Image, Scissors } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const LINKS = [
   { path: '/', label: 'Estado', icon: Activity },
   { path: '/videos', label: 'Biblioteca', icon: Film },
+  { path: '/media', label: 'Medios', icon: Image },
   { path: '/projects', label: 'Proyectos', icon: Scissors },
   { path: '/hardware', label: 'Hardware', icon: Cpu },
 ] as const;

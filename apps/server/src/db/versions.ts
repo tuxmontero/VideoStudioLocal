@@ -10,23 +10,36 @@ interface VersionRow {
   created_at: number;
 }
 
-const countCuts = (snapshotJson: string): number => {
+const countSnapshot = (snapshotJson: string): { cuts: number; overlays: number } => {
   try {
     const parsed = JSON.parse(snapshotJson) as unknown;
-    return Array.isArray(parsed) ? parsed.length : 0;
+    // F2-F4: el snapshot era directamente el array de cortes.
+    if (Array.isArray(parsed)) return { cuts: parsed.length, overlays: 0 };
+    if (parsed && typeof parsed === 'object') {
+      const snapshot = parsed as { cuts?: unknown; overlays?: unknown };
+      return {
+        cuts: Array.isArray(snapshot.cuts) ? snapshot.cuts.length : 0,
+        overlays: Array.isArray(snapshot.overlays) ? snapshot.overlays.length : 0,
+      };
+    }
+    return { cuts: 0, overlays: 0 };
   } catch {
-    return 0;
+    return { cuts: 0, overlays: 0 };
   }
 };
 
-const mapVersion = (row: VersionRow): ProjectVersion => ({
-  id: row.id,
-  projectId: row.project_id,
-  parentId: row.parent_id,
-  label: row.label,
-  cutCount: countCuts(row.snapshot_json),
-  createdAt: row.created_at,
-});
+const mapVersion = (row: VersionRow): ProjectVersion => {
+  const counts = countSnapshot(row.snapshot_json);
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    parentId: row.parent_id,
+    label: row.label,
+    cutCount: counts.cuts,
+    overlayCount: counts.overlays,
+    createdAt: row.created_at,
+  };
+};
 
 export interface VersionsRepo {
   insert(version: {

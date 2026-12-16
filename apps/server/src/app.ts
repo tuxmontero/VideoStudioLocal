@@ -16,7 +16,9 @@ import { createCutsRepo } from './db/edl-cuts.js';
 import { createExportsRepo } from './db/exports.js';
 import { createHardwareRepo } from './db/hardware.js';
 import { createJobsRepo } from './db/jobs.js';
+import { createMediaRepo } from './db/media.js';
 import { createOutputSettingsRepo } from './db/output-settings.js';
+import { createOverlaysRepo } from './db/overlays.js';
 import { createProjectsRepo } from './db/projects.js';
 import { createSilencesRepo } from './db/silences.js';
 import { createSubtitleStylesRepo } from './db/subtitle-styles.js';
@@ -28,6 +30,7 @@ import { registerExportRoutes } from './routes/exports.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerHardwareRoutes } from './routes/hardware.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerMediaRoutes } from './routes/media.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerVideoRoutes } from './routes/videos.js';
 import { planEncoder } from './services/encoder-plan.js';
@@ -38,6 +41,7 @@ import { LaneScheduler } from './services/lane-scheduler.js';
 import { createPrepareVideoHandler } from './services/prepare-video.js';
 import { ProjectService } from './services/projects.js';
 import { createExportHandler, ExportsService } from './services/exports.js';
+import { MediaService } from './services/media.js';
 import { OutputService } from './services/output.js';
 import { RemotionRenderWorker } from './services/render-worker-client.js';
 import { createDetectSilenceHandler } from './services/silence.js';
@@ -98,6 +102,8 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const exportsRepo = createExportsRepo(db);
   const outputSettingsRepo = createOutputSettingsRepo(db);
   const subtitleStylesRepo = createSubtitleStylesRepo(db);
+  const mediaRepo = createMediaRepo(db);
+  const overlaysRepo = createOverlaysRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -123,7 +129,17 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     versions: versionsRepo,
     silences: silencesRepo,
     transcripts: transcriptsRepo,
+    overlays: overlaysRepo,
+    media: mediaRepo,
     videos: videosRepo,
+    logger,
+  });
+  const media = new MediaService({
+    config,
+    repo: mediaRepo,
+    overlays: overlaysRepo,
+    ffmpeg,
+    probe: ffprobe,
     logger,
   });
   const transcripts = new TranscriptService({ transcripts: transcriptsRepo, videos: videosRepo });
@@ -138,6 +154,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     transcripts: transcriptsRepo,
     client: whisper,
     logger,
+    onTranscriptSaved: (videoId) => projects.refreshOverlaysForVideo(videoId),
   });
   const outputs = new OutputService({
     config,
@@ -152,6 +169,8 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     cuts: cutsRepo,
     videos: videosRepo,
     transcripts: transcriptsRepo,
+    overlays: overlaysRepo,
+    media: mediaRepo,
     exports: exportsRepo,
     outputs,
     jobsRepo,
@@ -289,6 +308,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   registerHealthRoute(app, { config, db, startedAt });
   registerHardwareRoutes(app, { hardware, logger });
   registerVideoRoutes(app, { config, videos, transcripts, jobsRepo, jobs });
+  registerMediaRoutes(app, { media });
   registerProjectRoutes(app, { projects, jobsRepo, jobs });
   registerExportRoutes(app, {
     config,
@@ -368,6 +388,18 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   await app.register(fastifyStatic, {
     root: join(config.DATA_DIR, 'exports'),
     prefix: '/exports/',
+    decorateReply: false,
+    index: false,
+    list: false,
+    cacheControl: true,
+    maxAge: '1h',
+  });
+
+  // --- Biblioteca de medios: solo lectura, con Range ------------------------
+  mkdirSync(join(config.DATA_DIR, 'media', 'library'), { recursive: true });
+  await app.register(fastifyStatic, {
+    root: join(config.DATA_DIR, 'media', 'library'),
+    prefix: '/library/',
     decorateReply: false,
     index: false,
     list: false,

@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import {
+  AnnotationConfigSchema,
+  CreateOverlayBodySchema,
   MIN_CUT_MS,
+  MediaOverlayConfigSchema,
+  UpdateOverlayBodySchema,
+  computeOverlayState,
   deriveTimeline,
+  isRangeRemoved,
   mergeFillerRanges,
   selectionToRange,
   type CutReason,
+  type EdlCut,
   type EdlCutRecord,
+  type OverlayAnchorInput,
+  type OverlayRecord,
   type Project,
   type ProjectDetail,
   type ProjectSummary,
@@ -17,6 +26,8 @@ import {
 } from '@videostudio/shared';
 import type { Db } from '../db/client.js';
 import type { CutsRepo } from '../db/edl-cuts.js';
+import type { MediaRepo } from '../db/media.js';
+import type { OverlaysRepo, OverlayRowRecord } from '../db/overlays.js';
 import type { ProjectsRepo } from '../db/projects.js';
 import type { SilencesRepo } from '../db/silences.js';
 import type { TranscriptsRepo } from '../db/transcripts.js';
@@ -31,9 +42,13 @@ interface ProjectServiceDeps {
   versions: VersionsRepo;
   silences: SilencesRepo;
   transcripts: TranscriptsRepo;
+  overlays: OverlaysRepo;
+  media: MediaRepo;
   videos: VideosRepo;
   logger: Logger;
 }
+
+const MIN_OVERLAY_MS = 100;
 
 export interface CutSnapshotEntry {
   id: string;
@@ -56,18 +71,74 @@ const toTimeline = (cuts: readonly EdlCutRecord[], durationMs: number): Timeline
     durationMs,
   );
 
-/** Cortes de un proyecto como foto para `edl_versions`. */
-const toSnapshot = (cuts: readonly EdlCutRecord[]): string =>
-  JSON.stringify(
-    cuts.map((cut): CutSnapshotEntry => ({
-      id: cut.id,
-      sourceInMs: cut.sourceInMs,
-      sourceOutMs: cut.sourceOutMs,
-      enabled: cut.enabled,
-      reason: cut.reason,
-      payload: cut.payload,
-    })),
-  );
+export interface OverlaySnapshotEntry {
+  id: string;
+  kind: OverlayRowRecord['kind'];
+  mediaId: string | null;
+  label: string | null;
+  anchorKind: OverlayRowRecord['anchorKind'];
+  wordStartIdx: number | null;
+  wordEndIdx: number | null;
+  sourceStartMs: number;
+  sourceEndMs: number;
+  config: unknown;
+}
+
+/**
+ * Foto de la EDL para `edl_versions`: cortes + overlays. Las versiones de
+ * F2-F4 son un array de cortes (se leen como overlays vacíos).
+ */
+const toSnapshot = (cuts: readonly EdlCutRecord[], overlays: readonly OverlayRowRecord[]): string =>
+  JSON.stringify({
+    version: 2,
+    cuts: cuts.map(
+      (cut): CutSnapshotEntry => ({
+        id: cut.id,
+        sourceInMs: cut.sourceInMs,
+        sourceOutMs: cut.sourceOutMs,
+        enabled: cut.enabled,
+        reason: cut.reason,
+        payload: cut.payload,
+      }),
+    ),
+    overlays: overlays.map((overlay): OverlaySnapshotEntry => {
+      let config: unknown = null;
+      try {
+        config = JSON.parse(overlay.configJson);
+      } catch {
+        config = null;
+      }
+      return {
+        id: overlay.id,
+        kind: overlay.kind,
+        mediaId: overlay.mediaId,
+        label: overlay.label,
+        anchorKind: overlay.anchorKind,
+        wordStartIdx: overlay.wordStartIdx,
+        wordEndIdx: overlay.wordEndIdx,
+        sourceStartMs: overlay.sourceStartMs,
+        sourceEndMs: overlay.sourceEndMs,
+        config,
+      };
+    }),
+  });
+
+const parseSnapshot = (json: string): { cuts: CutSnapshotEntry[]; overlays: OverlaySnapshotEntry[] } => {
+  const parsed = JSON.parse(json) as unknown;
+  if (Array.isArray(parsed)) return { cuts: parsed as CutSnapshotEntry[], overlays: [] };
+  if (parsed && typeof parsed === 'object') {
+    const snapshot = parsed as {
+      version?: number;
+      cuts?: CutSnapshotEntry[];
+      overlays?: OverlaySnapshotEntry[];
+    };
+    return {
+      cuts: Array.isArray(snapshot.cuts) ? snapshot.cuts : [],
+      overlays: Array.isArray(snapshot.overlays) ? snapshot.overlays : [],
+    };
+  }
+  return { cuts: [], overlays: [] };
+};
 
 const stripExtension = (name: string): string => name.replace(/\.[^./\\]+$/, '');
 
@@ -109,11 +180,14 @@ export class ProjectService {
     if (!video) throw new HttpError(404, 'El vídeo del proyecto ya no existe.');
 
     const cuts = this.deps.cuts.list(id);
+    const duration = video.durationMs ?? 0;
+    const timeline = toTimeline(cuts, duration);
     return {
       ...project,
       video,
       cuts,
-      timeline: toTimeline(cuts, video.durationMs ?? 0),
+      overlays: this.resolvedOverlays(id, project.videoId, cuts, timeline, duration),
+      timeline,
     };
   }
 
@@ -170,6 +244,7 @@ export class ProjectService {
         payload: { origin: 'manual' },
       });
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, 'corte manual');
     })();
 
@@ -192,6 +267,7 @@ export class ProjectService {
     this.deps.db.transaction(() => {
       this.deps.cuts.update(cutId, patch);
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, patch.enabled === undefined ? 'editar corte' : 'activar/desactivar');
     })();
 
@@ -203,6 +279,7 @@ export class ProjectService {
     this.deps.db.transaction(() => {
       this.deps.cuts.delete(cutId);
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, 'borrar corte');
     })();
     return this.detail(id);
@@ -214,6 +291,7 @@ export class ProjectService {
       const changed = this.deps.cuts.setEnabledMany(id, ids, enabled);
       if (changed === 0) throw new HttpError(404, 'Ninguno de esos cortes pertenece al proyecto.');
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, enabled ? 'activar cortes' : 'desactivar cortes');
     })();
     return this.detail(id);
@@ -270,6 +348,7 @@ export class ProjectService {
       );
       this.deps.silences.markApplied(detectionId);
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, `silencios: ${project.silencePreset}`);
     })();
 
@@ -331,6 +410,7 @@ export class ProjectService {
         payload,
       });
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, 'corte por texto');
     })();
 
@@ -414,6 +494,7 @@ export class ProjectService {
           })),
         );
         this.deps.projects.touch(id);
+        this.refreshOrphanFlagsForProject(id);
         this.snapshot(id, `muletillas: ${ranges.length}`);
       })();
     } else if (!skipped) {
@@ -442,7 +523,7 @@ export class ProjectService {
     const snapshotJson = this.deps.versions.snapshot(versionId);
     if (!snapshotJson) throw new HttpError(404, 'La versión está vacía.');
 
-    const entries = JSON.parse(snapshotJson) as CutSnapshotEntry[];
+    const { cuts: entries, overlays: overlayEntries } = parseSnapshot(snapshotJson);
     this.deps.db.transaction(() => {
       this.deps.cuts.deleteByProject(id);
       if (entries.length) {
@@ -458,7 +539,28 @@ export class ProjectService {
           })),
         );
       }
+      this.deps.overlays.deleteByProject(id);
+      for (const entry of overlayEntries) {
+        const mediaExists =
+          entry.mediaId !== null && entry.kind !== 'annotation'
+            ? this.deps.media.byId(entry.mediaId) !== null
+            : false;
+        this.deps.overlays.insert({
+          id: entry.id,
+          projectId: id,
+          kind: entry.kind,
+          mediaId: entry.kind === 'annotation' ? null : mediaExists ? entry.mediaId : null,
+          label: entry.label ?? null,
+          anchorKind: entry.anchorKind,
+          wordStartIdx: entry.anchorKind === 'words' ? (entry.wordStartIdx ?? null) : null,
+          wordEndIdx: entry.anchorKind === 'words' ? (entry.wordEndIdx ?? null) : null,
+          sourceStartMs: entry.sourceStartMs,
+          sourceEndMs: entry.sourceEndMs,
+          configJson: JSON.stringify(entry.config ?? {}),
+        });
+      }
       this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, `restaurar ${versionId.slice(0, 8)}`);
     })();
 
@@ -470,16 +572,346 @@ export class ProjectService {
 
   private snapshot(projectId: string, label: string): ProjectVersion {
     const cuts = this.deps.cuts.list(projectId);
+    const overlays = this.deps.overlays.list(projectId);
     const parent = this.deps.versions.latest(projectId);
     const version = this.deps.versions.insert({
       id: randomUUID(),
       projectId,
       parentId: parent?.id ?? null,
-      snapshotJson: toSnapshot(cuts),
+      snapshotJson: toSnapshot(cuts, overlays),
       label,
     });
     this.deps.versions.prune(projectId, 100);
     return version;
+  }
+
+  // --- Overlays y anotaciones (F4b) ----------------------------------------
+
+  overlays(id: string): OverlayRecord[] {
+    return this.detail(id).overlays;
+  }
+
+  createOverlay(id: string, bodyInput: unknown): ProjectDetail {
+    const body = CreateOverlayBodySchema.parse(bodyInput);
+    const project = this.requireProject(id);
+    const video = this.deps.videos.byId(project.videoId);
+    if (!video?.durationMs) throw new HttpError(422, 'El vídeo no tiene duración conocida.');
+    const duration = video.durationMs;
+
+    let mediaId: string | null = null;
+    if (body.kind === 'annotation') {
+      if ('mediaId' in body) throw new HttpError(400, 'Una anotación no usa medio.');
+    } else {
+      const media = this.deps.media.byId(body.mediaId);
+      if (!media) throw new HttpError(404, 'Medio no encontrado.');
+      if (media.kind !== body.kind) {
+        throw new HttpError(400, 'El medio no coincide con el tipo de overlay.');
+      }
+      mediaId = media.id;
+    }
+
+    const anchor = this.resolveOverlayAnchor(project.videoId, duration, body.anchor);
+    const config =
+      body.kind === 'annotation'
+        ? AnnotationConfigSchema.parse(body.config)
+        : MediaOverlayConfigSchema.parse(body.config);
+
+    this.deps.db.transaction(() => {
+      this.deps.overlays.insert({
+        id: randomUUID(),
+        projectId: id,
+        kind: body.kind,
+        mediaId,
+        label: body.label?.trim() || null,
+        anchorKind: anchor.anchorKind,
+        wordStartIdx: anchor.wordStartIdx,
+        wordEndIdx: anchor.wordEndIdx,
+        sourceStartMs: anchor.sourceStartMs,
+        sourceEndMs: anchor.sourceEndMs,
+        configJson: JSON.stringify(config),
+      });
+      this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
+      this.snapshot(id, `overlay: ${body.kind}`);
+    })();
+
+    this.deps.logger.info({ projectId: id, kind: body.kind }, 'overlay añadido');
+    return this.detail(id);
+  }
+
+  updateOverlay(id: string, overlayId: string, patchInput: unknown): ProjectDetail {
+    const patch = UpdateOverlayBodySchema.parse(patchInput);
+    const project = this.requireProject(id);
+    const video = this.deps.videos.byId(project.videoId);
+    if (!video?.durationMs) throw new HttpError(422, 'El vídeo no tiene duración conocida.');
+    const duration = video.durationMs;
+    const row = this.deps.overlays.byId(overlayId);
+    if (!row || row.projectId !== id) throw new HttpError(404, 'Overlay no encontrado.');
+
+    let mediaId = row.mediaId;
+    if (patch.mediaId !== undefined) {
+      if (row.kind === 'annotation') throw new HttpError(400, 'Una anotación no usa medio.');
+      const media = this.deps.media.byId(patch.mediaId);
+      if (!media) throw new HttpError(404, 'Medio no encontrado.');
+      if (media.kind !== row.kind) {
+        throw new HttpError(400, 'El medio no coincide con el tipo de overlay.');
+      }
+      mediaId = media.id;
+    }
+
+    let anchor = {
+      anchorKind: row.anchorKind,
+      wordStartIdx: row.wordStartIdx,
+      wordEndIdx: row.wordEndIdx,
+      sourceStartMs: row.sourceStartMs,
+      sourceEndMs: row.sourceEndMs,
+    };
+    if (patch.anchor) {
+      anchor = this.resolveOverlayAnchor(project.videoId, duration, patch.anchor);
+    }
+
+    let configJson = row.configJson;
+    if (patch.config) {
+      const parsed =
+        row.kind === 'annotation'
+          ? AnnotationConfigSchema.parse(patch.config)
+          : MediaOverlayConfigSchema.parse(patch.config);
+      configJson = JSON.stringify(parsed);
+    }
+    const label = patch.label === undefined ? row.label : patch.label?.trim() || null;
+
+    this.deps.db.transaction(() => {
+      this.deps.overlays.update(overlayId, {
+        mediaId,
+        label,
+        anchorKind: anchor.anchorKind,
+        wordStartIdx: anchor.wordStartIdx,
+        wordEndIdx: anchor.wordEndIdx,
+        sourceStartMs: anchor.sourceStartMs,
+        sourceEndMs: anchor.sourceEndMs,
+        configJson,
+      });
+      this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
+      this.snapshot(id, 'editar overlay');
+    })();
+
+    return this.detail(id);
+  }
+
+  deleteOverlay(id: string, overlayId: string): ProjectDetail {
+    this.requireProject(id);
+    const row = this.deps.overlays.byId(overlayId);
+    if (!row || row.projectId !== id) throw new HttpError(404, 'Overlay no encontrado.');
+    this.deps.db.transaction(() => {
+      this.deps.overlays.delete(overlayId);
+      this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
+      this.snapshot(id, 'borrar overlay');
+    })();
+    return this.detail(id);
+  }
+
+  /** Tras guardar una transcripción, refresca anclas de palabras huérfanas. */
+  refreshOverlaysForVideo(videoId: string): void {
+    const project = this.deps.projects.byVideo(videoId);
+    if (!project) return;
+    this.deps.db.transaction(() => {
+      this.refreshOrphanFlagsForProject(project.id);
+    })();
+  }
+
+  private resolveOverlayAnchor(
+    videoId: string,
+    duration: number,
+    anchor: OverlayAnchorInput,
+  ): {
+    anchorKind: 'words' | 'time';
+    wordStartIdx: number | null;
+    wordEndIdx: number | null;
+    sourceStartMs: number;
+    sourceEndMs: number;
+  } {
+    if (anchor.anchorKind === 'time') {
+      if (anchor.sourceEndMs > duration) {
+        throw new HttpError(
+          400,
+          `El overlay termina fuera del vídeo (${anchor.sourceEndMs} ms > ${duration} ms).`,
+        );
+      }
+      if (anchor.sourceEndMs - anchor.sourceStartMs < MIN_OVERLAY_MS) {
+        throw new HttpError(
+          400,
+          `Un overlay de menos de ${MIN_OVERLAY_MS} ms no se vería.`,
+        );
+      }
+      return {
+        anchorKind: 'time',
+        wordStartIdx: null,
+        wordEndIdx: null,
+        sourceStartMs: anchor.sourceStartMs,
+        sourceEndMs: anchor.sourceEndMs,
+      };
+    }
+
+    const header = this.deps.transcripts.byVideo(videoId);
+    if (!header) {
+      throw new HttpError(422, 'Transcribe el vídeo para anclar el overlay a palabras.');
+    }
+    const words = this.deps.transcripts.words(videoId);
+    const startWord = words.find((word) => word.idx === anchor.wordStartIdx);
+    const endWord = words.find((word) => word.idx === anchor.wordEndIdx);
+    if (!startWord || !endWord) {
+      throw new HttpError(400, 'Las palabras del ancla no existen en la transcripción.');
+    }
+    if (anchor.wordEndIdx < anchor.wordStartIdx) {
+      throw new HttpError(400, 'La palabra final no puede ser anterior a la inicial.');
+    }
+    const sourceStartMs = startWord.startMs;
+    const sourceEndMs = Math.min(endWord.endMs, duration);
+    if (sourceEndMs <= sourceStartMs) {
+      throw new HttpError(400, 'El rango de palabras del ancla está vacío.');
+    }
+    return {
+      anchorKind: 'words',
+      wordStartIdx: anchor.wordStartIdx,
+      wordEndIdx: anchor.wordEndIdx,
+      sourceStartMs,
+      sourceEndMs,
+    };
+  }
+
+  private resolvedOverlays(
+    projectId: string,
+    videoId: string,
+    cuts: readonly EdlCutRecord[],
+    timeline: Timeline,
+    durationMs: number,
+  ): OverlayRecord[] {
+    const rows = this.deps.overlays.list(projectId);
+    if (!rows.length) return [];
+    const edlCuts: EdlCut[] = cuts.map((cut) => ({
+      id: cut.id,
+      sourceInMs: cut.sourceInMs,
+      sourceOutMs: cut.sourceOutMs,
+      enabled: cut.enabled,
+      reason: cut.reason,
+    }));
+    const words = rows.some((row) => row.anchorKind === 'words')
+      ? this.deps.transcripts.byVideo(videoId)
+        ? this.deps.transcripts.words(videoId)
+        : undefined
+      : undefined;
+    const availableMedia = this.availableMediaIds(rows);
+    const mediaById = new Map<string, ReturnType<MediaRepo['byId']>>();
+    for (const row of rows) {
+      if (row.mediaId && !mediaById.has(row.mediaId)) {
+        mediaById.set(row.mediaId, this.deps.media.byId(row.mediaId));
+      }
+    }
+
+    return rows.map((row): OverlayRecord => {
+      const state = computeOverlayState(
+        {
+          anchorKind: row.anchorKind,
+          wordStartIdx: row.wordStartIdx,
+          wordEndIdx: row.wordEndIdx,
+          sourceStartMs: row.sourceStartMs,
+          sourceEndMs: row.sourceEndMs,
+          kind: row.kind,
+          mediaId: row.mediaId,
+        },
+        {
+          timeline,
+          cuts: edlCuts,
+          sourceDurationMs: durationMs,
+          words,
+          mediaIds: availableMedia,
+        },
+      );
+      const parsedConfig = JSON.parse(row.configJson) as unknown;
+      const config =
+        row.kind === 'annotation'
+          ? AnnotationConfigSchema.parse(parsedConfig)
+          : MediaOverlayConfigSchema.parse(parsedConfig);
+      return {
+        id: row.id,
+        projectId: row.projectId,
+        kind: row.kind,
+        mediaId: row.mediaId,
+        media: (row.mediaId ? mediaById.get(row.mediaId) : null) ?? null,
+        label: row.label,
+        anchorKind: row.anchorKind,
+        wordStartIdx: row.wordStartIdx,
+        wordEndIdx: row.wordEndIdx,
+        sourceStartMs: state.sourceStartMs,
+        sourceEndMs: state.sourceEndMs,
+        config,
+        orphaned: state.orphaned,
+        orphanReason: state.orphanReason,
+        outputWindow: state.outputWindow,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      };
+    });
+  }
+
+  private refreshOrphanFlagsForProject(projectId: string): void {
+    const project = this.deps.projects.byId(projectId);
+    if (!project) return;
+    const video = this.deps.videos.byId(project.videoId);
+    const rows = this.deps.overlays.list(projectId);
+    if (!video?.durationMs || !rows.length) return;
+    const duration = video.durationMs;
+    const cuts = this.deps.cuts.list(projectId);
+    const timeline = toTimeline(cuts, duration);
+    const edlCuts: EdlCut[] = cuts.map((cut) => ({
+      id: cut.id,
+      sourceInMs: cut.sourceInMs,
+      sourceOutMs: cut.sourceOutMs,
+      enabled: cut.enabled,
+      reason: cut.reason,
+    }));
+    const words = rows.some((row) => row.anchorKind === 'words')
+      ? this.deps.transcripts.byVideo(project.videoId)
+        ? this.deps.transcripts.words(project.videoId)
+        : undefined
+      : undefined;
+    const availableMedia = this.availableMediaIds(rows);
+    for (const row of rows) {
+      const state = computeOverlayState(
+        {
+          anchorKind: row.anchorKind,
+          wordStartIdx: row.wordStartIdx,
+          wordEndIdx: row.wordEndIdx,
+          sourceStartMs: row.sourceStartMs,
+          sourceEndMs: row.sourceEndMs,
+          kind: row.kind,
+          mediaId: row.mediaId,
+        },
+        {
+          timeline,
+          cuts: edlCuts,
+          sourceDurationMs: duration,
+          words,
+          mediaIds: availableMedia,
+        },
+      );
+      if (row.orphaned !== state.orphaned || row.orphanReason !== state.orphanReason) {
+        this.deps.overlays.update(row.id, {
+          orphaned: state.orphaned,
+          orphanReason: state.orphanReason,
+        });
+      }
+    }
+  }
+
+  private availableMediaIds(rows: readonly OverlayRowRecord[]): Set<string> {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (row.mediaId && this.deps.media.byId(row.mediaId)) ids.add(row.mediaId);
+    }
+    return ids;
   }
 
   private requireProject(id: string): Project {

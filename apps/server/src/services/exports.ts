@@ -5,21 +5,27 @@ import { join } from 'node:path';
 import type { Logger } from 'pino';
 import { z } from 'zod';
 import {
+  AnnotationConfigSchema,
   EXPORT_FORMATS,
   AudioSettingsSchema,
+  MediaOverlayConfigSchema,
   SubtitleStyleSchema,
   TimelineSchema,
   TranscriptWordSchema,
   buildExportProps,
+  computeOverlayState,
   deriveTimeline,
   parseLoudnormJson,
   type ExportRecord,
   type ExportFormat,
+  type OverlayForExport,
 } from '@videostudio/shared';
 import type { Config } from '../config.js';
 import type { CutsRepo } from '../db/edl-cuts.js';
 import type { ExportsRepo } from '../db/exports.js';
 import type { JobsRepo } from '../db/jobs.js';
+import type { MediaRepo } from '../db/media.js';
+import type { OverlaysRepo } from '../db/overlays.js';
 import type { ProjectsRepo } from '../db/projects.js';
 import type { TranscriptsRepo } from '../db/transcripts.js';
 import type { VideosRepo } from '../db/videos.js';
@@ -50,6 +56,19 @@ const ExportParamsSchema = z.object({
   audio: AudioSettingsSchema,
   words: z.array(TranscriptWordSchema),
   transcriptId: z.string().nullable(),
+  overlays: z.array(
+    z.object({
+      id: z.string().min(1),
+      kind: z.enum(['image', 'video', 'annotation']),
+      mediaPath: z.string().nullable(),
+      mediaDurationMs: z.number().int().min(0).nullable().optional(),
+      outputWindow: z
+        .object({ startMs: z.number().int().min(0), endMs: z.number().int().min(0) })
+        .nullable(),
+      orphaned: z.boolean(),
+      config: z.union([MediaOverlayConfigSchema, AnnotationConfigSchema]),
+    }),
+  ).default([]),
   createdAt: z.number().int(),
 });
 export type ExportParams = z.infer<typeof ExportParamsSchema>;
@@ -60,6 +79,8 @@ interface ExportsServiceDeps {
   cuts: CutsRepo;
   videos: VideosRepo;
   transcripts: TranscriptsRepo;
+  overlays: OverlaysRepo;
+  media: MediaRepo;
   exports: ExportsRepo;
   outputs: OutputService;
   jobsRepo: JobsRepo;
@@ -74,7 +95,8 @@ export class ExportsService {
     jobId: string;
     status: 'queued';
   } {
-    const { projects, cuts, videos, transcripts, exports, outputs, jobsRepo, logger } = this.deps;
+    const { projects, cuts, videos, transcripts, overlays, media, exports, outputs, jobsRepo, logger } =
+      this.deps;
     const project = projects.byId(projectId);
     if (!project) throw new HttpError(404, 'Proyecto no encontrado.');
     const video = videos.byId(project.videoId);
@@ -122,6 +144,50 @@ export class ExportsService {
       throw new HttpError(422, 'La EDL no deja ningún tramo que exportar.');
     }
 
+    const edlCuts = cutRecords.map((cut) => ({
+      id: cut.id,
+      sourceInMs: cut.sourceInMs,
+      sourceOutMs: cut.sourceOutMs,
+      enabled: cut.enabled,
+      reason: cut.reason,
+    }));
+    const overlayRows = overlays.list(projectId);
+    const transcriptWords = header ? words : undefined;
+    const exportOverlays: OverlayForExport[] = overlayRows.map((row) => {
+      const state = computeOverlayState(
+        {
+          anchorKind: row.anchorKind,
+          wordStartIdx: row.wordStartIdx,
+          wordEndIdx: row.wordEndIdx,
+          sourceStartMs: row.sourceStartMs,
+          sourceEndMs: row.sourceEndMs,
+          kind: row.kind,
+          mediaId: row.mediaId,
+        },
+        {
+          timeline,
+          cuts: edlCuts,
+          sourceDurationMs: video.durationMs ?? 0,
+          words: transcriptWords,
+        },
+      );
+      const parsed = JSON.parse(row.configJson) as unknown;
+      const config =
+        row.kind === 'annotation'
+          ? AnnotationConfigSchema.parse(parsed)
+          : MediaOverlayConfigSchema.parse(parsed);
+      const linked = row.mediaId ? media.byId(row.mediaId) : null;
+      return {
+        id: row.id,
+        kind: row.kind,
+        mediaPath: linked?.path ?? null,
+        mediaDurationMs: linked?.durationMs ?? null,
+        outputWindow: state.outputWindow,
+        orphaned: row.kind !== 'annotation' && !linked,
+        config,
+      };
+    });
+
     const params: ExportParams = {
       version: 1,
       format,
@@ -136,6 +202,7 @@ export class ExportsService {
       audio: settings.audio,
       words: settings.subtitlesEnabled ? words : [],
       transcriptId: header?.id ?? null,
+      overlays: exportOverlays,
       createdAt: Date.now(),
     };
 
@@ -273,6 +340,8 @@ export function createExportHandler(deps: ExportHandlerDeps): JobHandler {
         subtitlesEnabled: params.subtitlesEnabled,
         style: params.style,
         muted: true,
+        overlays: params.overlays,
+        mediaBaseUrl: `http://127.0.0.1:${config.PORT}`,
       });
       if (props.durationInFrames <= 0) throw new Error('No hay fotogramas que renderizar.');
 
