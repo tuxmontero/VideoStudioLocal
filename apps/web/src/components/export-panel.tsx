@@ -10,10 +10,14 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  DEFAULT_ADVANCED_OUTPUT_SETTINGS,
   DEFAULT_AUDIO_SETTINGS,
+  DEFAULT_HOOK_CARD_SETTINGS,
   DEFAULT_SUBTITLE_STYLE,
   SUBTITLE_PRESET_NAMES,
   SUBTITLE_PRESETS,
+  mediaPathToUrl,
+  type AdvancedOutputSettings,
   type AudioSettings,
   type ExportRecord,
   type OutputSettings,
@@ -32,6 +36,7 @@ import {
   formatBytes,
   formatDuration,
   getExports,
+  getMediaAssets,
   getOutputSettings,
   getSubtitleStyles,
   getTranscript,
@@ -71,7 +76,7 @@ export function ExportPanel({
   const [enabled, setEnabled] = useState(false);
   const [style, setStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
   const [audio, setAudio] = useState<AudioSettings>(DEFAULT_AUDIO_SETTINGS);
-  const [hydrated, setHydrated] = useState(false);
+  const [advanced, setAdvanced] = useState<AdvancedOutputSettings>(DEFAULT_ADVANCED_OUTPUT_SETTINGS);
   const [styleName, setStyleName] = useState('');
 
   const outputQuery = useQuery({
@@ -89,6 +94,11 @@ export function ExportPanel({
     queryFn: () => getTranscript(videoId),
     retry: 1,
   });
+  const mediaQuery = useQuery({
+    queryKey: ['media'],
+    queryFn: () => getMediaAssets(1, 200),
+    retry: 1,
+  });
   const exportsQuery = useQuery({
     queryKey: ['exports', projectId],
     queryFn: () => getExports(projectId),
@@ -100,28 +110,41 @@ export function ExportPanel({
   });
 
   useEffect(() => {
-    if (!outputQuery.data || hydrated) return;
+    if (!outputQuery.data) return;
     setEnabled(outputQuery.data.subtitlesEnabled);
     setStyle(outputQuery.data.subtitleStyle);
     setAudio(outputQuery.data.audio);
-    setHydrated(true);
-  }, [outputQuery.data, hydrated]);
+    setAdvanced(outputQuery.data.advanced);
+  }, [outputQuery.data]);
 
   const applyDraft = (patch: Partial<OutputSettings>): void => {
     const next: OutputSettings = {
       subtitlesEnabled: patch.subtitlesEnabled ?? enabled,
       subtitleStyle: patch.subtitleStyle ?? style,
       audio: patch.audio ?? audio,
+      advanced: patch.advanced ?? advanced,
     };
     setEnabled(next.subtitlesEnabled);
     setStyle(next.subtitleStyle);
     setAudio(next.audio);
+    setAdvanced(next.advanced);
     queryClient.setQueryData(['output', projectId], next);
   };
 
   const save = useMutation({
-    mutationFn: () =>
-      updateOutputSettings(projectId, { subtitlesEnabled: enabled, subtitleStyle: style, audio }),
+    mutationFn: () => {
+      const cleanAdvanced: AdvancedOutputSettings = {
+        ...advanced,
+        hookCard:
+          advanced.hookCard && advanced.hookCard.text.trim() ? advanced.hookCard : null,
+      };
+      return updateOutputSettings(projectId, {
+        subtitlesEnabled: enabled,
+        subtitleStyle: style,
+        audio,
+        advanced: cleanAdvanced,
+      });
+    },
     onSuccess: (saved) => {
       queryClient.setQueryData(['output', projectId], saved);
       onMessage('Ajustes de salida guardados.');
@@ -170,10 +193,16 @@ export function ExportPanel({
 
   const startExport = useMutation({
     mutationFn: async () => {
+      const cleanAdvanced: AdvancedOutputSettings = {
+        ...advanced,
+        hookCard:
+          advanced.hookCard && advanced.hookCard.text.trim() ? advanced.hookCard : null,
+      };
       await updateOutputSettings(projectId, {
         subtitlesEnabled: enabled,
         subtitleStyle: style,
         audio,
+        advanced: cleanAdvanced,
       });
       return createExport(projectId);
     },
@@ -204,6 +233,10 @@ export function ExportPanel({
   const exportsList = exportsQuery.data ?? [];
   const activeExport = exportsList.find((item) => ACTIVE.includes(item.status)) ?? null;
   const hasTranscript = Boolean(transcriptQuery.data?.wordCount);
+  const images = (mediaQuery.data?.data ?? []).filter((asset) => asset.kind === 'image');
+  const hookCard = advanced.hookCard;
+  const watermark = advanced.watermark;
+  const progressBar = advanced.progressBar;
 
   return (
     <div className="flex flex-col gap-5">
@@ -477,6 +510,523 @@ export function ExportPanel({
               La preview reproduce el proxy sin procesar; la cadena de audio se aplica al
               generar el MP4.
             </p>
+          </section>
+
+          <section className="space-y-3 border-t border-border/60 pt-3">
+            <p className="font-medium">Composición avanzada (debajo de los subtítulos)</p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 text-muted-foreground">
+                Animación de subtítulos
+                <select
+                  value={style.animation}
+                  onChange={(event) =>
+                    applyDraft({
+                      subtitleStyle: {
+                        ...style,
+                        animation: event.target.value as SubtitleStyle['animation'],
+                      },
+                    })
+                  }
+                  className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                >
+                  <option value="word">Palabra resaltada</option>
+                  <option value="pop">Pop</option>
+                  <option value="bounce">Bounce</option>
+                  <option value="karaoke">Karaoke</option>
+                  <option value="phrase">Frase entera</option>
+                  <option value="none">Sin animación</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-muted-foreground">
+                Transición entre tramos
+                <select
+                  value={advanced.transition.type}
+                  onChange={(event) =>
+                    applyDraft({
+                      advanced: {
+                        ...advanced,
+                        transition: {
+                          ...advanced.transition,
+                          type: event.target.value as AdvancedOutputSettings['transition']['type'],
+                        },
+                      },
+                    })
+                  }
+                  className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                >
+                  <option value="none">Corte seco</option>
+                  <option value="fade">Fundido a negro + audio</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-muted-foreground">
+                Duración transición (ms)
+                <input
+                  type="number"
+                  min={100}
+                  max={1000}
+                  step={50}
+                  disabled={advanced.transition.type === 'none'}
+                  value={advanced.transition.durationMs}
+                  onChange={(event) =>
+                    applyDraft({
+                      advanced: {
+                        ...advanced,
+                        transition: {
+                          ...advanced.transition,
+                          durationMs: Number(event.target.value),
+                        },
+                      },
+                    })
+                  }
+                  className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground disabled:opacity-50"
+                />
+              </label>
+            </div>
+
+            <div className="rounded-md border border-border/60 p-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">Marca de agua</span>
+                <select
+                  value={watermark?.mediaId ?? ''}
+                  onChange={(event) => {
+                    const id = event.target.value;
+                    applyDraft({
+                      advanced: {
+                        ...advanced,
+                        watermark: id
+                          ? {
+                              mediaId: id,
+                              corner: watermark?.corner ?? 'tr',
+                              widthRatio: watermark?.widthRatio ?? 0.18,
+                              opacity: watermark?.opacity ?? 0.8,
+                              marginPx: watermark?.marginPx ?? 24,
+                            }
+                          : null,
+                      },
+                    });
+                  }}
+                  className="max-w-56 rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                >
+                  <option value="">Sin marca de agua</option>
+                  {images.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.originalName}
+                    </option>
+                  ))}
+                </select>
+                {watermark ? (
+                  <span className="flex items-center gap-1.5">
+                    {images.find((asset) => asset.id === watermark.mediaId) ? (
+                      <img
+                        src={mediaPathToUrl(
+                          images.find((asset) => asset.id === watermark.mediaId)?.thumbPath ?? '',
+                        )}
+                        alt="marca"
+                        className="h-8 w-8 rounded border border-border object-cover"
+                      />
+                    ) : null}
+                    <select
+                      value={watermark.corner}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            watermark: {
+                              ...watermark,
+                              corner: event.target.value as typeof watermark.corner,
+                            },
+                          },
+                        })
+                      }
+                      className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                    >
+                      <option value="tl">Arriba izq.</option>
+                      <option value="tr">Arriba der.</option>
+                      <option value="bl">Abajo izq.</option>
+                      <option value="br">Abajo der.</option>
+                    </select>
+                  </span>
+                ) : null}
+              </div>
+              {watermark ? (
+                <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Ancho ({Math.round(watermark.widthRatio * 100)} %)
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.5}
+                      step={0.01}
+                      value={watermark.widthRatio}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            watermark: { ...watermark, widthRatio: Number(event.target.value) },
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Opacidad ({Math.round(watermark.opacity * 100)} %)
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={watermark.opacity}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            watermark: { ...watermark, opacity: Number(event.target.value) },
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Margen ({watermark.marginPx} px)
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      step={4}
+                      value={watermark.marginPx}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            watermark: { ...watermark, marginPx: Number(event.target.value) },
+                          },
+                        })
+                      }
+                      className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                    />
+                  </label>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="rounded-md border border-border/60 p-2.5">
+              <label className="flex cursor-pointer items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={Boolean(progressBar)}
+                  onChange={(event) =>
+                    applyDraft({
+                      advanced: {
+                        ...advanced,
+                        progressBar: event.target.checked
+                          ? {
+                              color: progressBar?.color ?? '#f8fafc',
+                              heightPx: progressBar?.heightPx ?? 6,
+                              position: progressBar?.position ?? 'bottom',
+                              marginPx: progressBar?.marginPx ?? 0,
+                            }
+                          : null,
+                      },
+                    })
+                  }
+                />
+                Barra de progreso
+              </label>
+              {progressBar ? (
+                <div className="mt-2 grid gap-3 sm:grid-cols-4">
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Color
+                    <input
+                      type="color"
+                      value={progressBar.color}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            progressBar: { ...progressBar, color: event.target.value },
+                          },
+                        })
+                      }
+                      className="h-7 w-full rounded border border-input bg-transparent"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Grosor ({progressBar.heightPx} px)
+                    <input
+                      type="range"
+                      min={4}
+                      max={24}
+                      step={1}
+                      value={progressBar.heightPx}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            progressBar: { ...progressBar, heightPx: Number(event.target.value) },
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Posición
+                    <select
+                      value={progressBar.position}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            progressBar: {
+                              ...progressBar,
+                              position: event.target.value as typeof progressBar.position,
+                            },
+                          },
+                        })
+                      }
+                      className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                    >
+                      <option value="top">Arriba</option>
+                      <option value="bottom">Abajo</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-muted-foreground">
+                    Margen ({progressBar.marginPx} px)
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={progressBar.marginPx}
+                      onChange={(event) =>
+                        applyDraft({
+                          advanced: {
+                            ...advanced,
+                            progressBar: { ...progressBar, marginPx: Number(event.target.value) },
+                          },
+                        })
+                      }
+                      className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                    />
+                  </label>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="rounded-md border border-border/60 p-2.5">
+              <label className="flex cursor-pointer items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={Boolean(hookCard)}
+                  onChange={(event) =>
+                    applyDraft({
+                      advanced: {
+                        ...advanced,
+                        hookCard: event.target.checked
+                          ? {
+                              ...DEFAULT_HOOK_CARD_SETTINGS,
+                              text: hookCard?.text ?? '',
+                            }
+                          : null,
+                      },
+                    })
+                  }
+                />
+                Tarjeta de gancho al inicio
+              </label>
+              {hookCard ? (
+                <div className="mt-2 space-y-2">
+                  <textarea
+                    value={hookCard.text}
+                    onChange={(event) =>
+                      applyDraft({
+                        advanced: {
+                          ...advanced,
+                          hookCard: { ...hookCard, text: event.target.value },
+                        },
+                      })
+                    }
+                    rows={2}
+                    placeholder="Texto del gancho (máx. 300 caracteres)"
+                    className="w-full rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                  />
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <label className="flex flex-col gap-1 text-muted-foreground">
+                      Duración (ms)
+                      <input
+                        type="number"
+                        min={500}
+                        max={10000}
+                        step={250}
+                        value={hookCard.durationMs}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: { ...hookCard, durationMs: Number(event.target.value) },
+                            },
+                          })
+                        }
+                        className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-muted-foreground">
+                      Posición
+                      <select
+                        value={hookCard.position}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: {
+                                ...hookCard,
+                                position: event.target.value as typeof hookCard.position,
+                              },
+                            },
+                          })
+                        }
+                        className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                      >
+                        <option value="top">Arriba</option>
+                        <option value="center">Centro</option>
+                        <option value="bottom">Abajo</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 text-muted-foreground">
+                      Animación
+                      <select
+                        value={hookCard.animation}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: {
+                                ...hookCard,
+                                animation: event.target.value as typeof hookCard.animation,
+                              },
+                            },
+                          })
+                        }
+                        className="rounded-md border border-input bg-transparent px-2 py-1 text-xs text-foreground"
+                      >
+                        <option value="pop">Pop</option>
+                        <option value="fade">Fade</option>
+                        <option value="slide">Slide</option>
+                        <option value="none">Sin animación</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 text-muted-foreground">
+                      Tamaño ({hookCard.fontSize}px)
+                      <input
+                        type="range"
+                        min={36}
+                        max={140}
+                        step={2}
+                        value={hookCard.fontSize}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: { ...hookCard, fontSize: Number(event.target.value) },
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex flex-col gap-1 text-muted-foreground">
+                      Color texto
+                      <input
+                        type="color"
+                        value={hookCard.color}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: { ...hookCard, color: event.target.value },
+                            },
+                          })
+                        }
+                        className="h-7 w-20 rounded border border-input bg-transparent"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={hookCard.backgroundColor !== null}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: {
+                                ...hookCard,
+                                backgroundColor: event.target.checked
+                                  ? (hookCard.backgroundColor ?? '#09090b')
+                                  : null,
+                              },
+                            },
+                          })
+                        }
+                      />
+                      Fondo
+                    </label>
+                    {hookCard.backgroundColor ? (
+                      <>
+                        <input
+                          type="color"
+                          value={hookCard.backgroundColor}
+                          onChange={(event) =>
+                            applyDraft({
+                              advanced: {
+                                ...advanced,
+                                hookCard: { ...hookCard, backgroundColor: event.target.value },
+                              },
+                            })
+                          }
+                          className="h-7 w-12 rounded border border-input bg-transparent"
+                          aria-label="Color de fondo de la tarjeta de gancho"
+                        />
+                        <label className="flex flex-col gap-1 text-muted-foreground">
+                          Opacidad fondo ({Math.round(hookCard.backgroundOpacity * 100)} %)
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={hookCard.backgroundOpacity}
+                            onChange={(event) =>
+                              applyDraft({
+                                advanced: {
+                                  ...advanced,
+                                  hookCard: {
+                                    ...hookCard,
+                                    backgroundOpacity: Number(event.target.value),
+                                  },
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      </>
+                    ) : null}
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={hookCard.uppercase}
+                        onChange={(event) =>
+                          applyDraft({
+                            advanced: {
+                              ...advanced,
+                              hookCard: { ...hookCard, uppercase: event.target.checked },
+                            },
+                          })
+                        }
+                      />
+                      Mayúsculas
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </section>
         </CardContent>
       </Card>

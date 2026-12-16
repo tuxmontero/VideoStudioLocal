@@ -24,6 +24,8 @@ export * from './schemas/scripts.js';
 export * from './recording/timeline.js';
 export * from './schemas/ai.js';
 export * from './schemas/suggestions.js';
+export * from './schemas/advanced-output.js';
+export * from './schemas/automations.js';
 export * from './ai/network-scope.js';
 export * from './ai/tokens.js';
 export * from './ai/mask.js';

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { MonologuePlayer, type PlayerRef } from '@videostudio/remotion';
 import {
+  DEFAULT_ADVANCED_OUTPUT_SETTINGS,
   DEFAULT_SUBTITLE_STYLE,
   buildExportProps,
   type EdlCutRecord,
@@ -20,6 +21,7 @@ import {
   type ProjectDetail,
   type SilencePreset,
 } from '@videostudio/shared';
+import { AutoEditPanel } from '@/components/auto-edit-panel';
 import { ExportPanel } from '@/components/export-panel';
 import { MarkersPanel } from '@/components/markers-panel';
 import { OverlayPanel } from '@/components/overlay-panel';
@@ -37,6 +39,7 @@ import {
   formatDuration,
   getJob,
   getMarkers,
+  getMediaAssets,
   getOutputSettings,
   getProject,
   getSilences,
@@ -176,6 +179,11 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
     queryKey: ['transcript', videoId ?? ''],
     queryFn: () => getTranscript(videoId ?? ''),
     enabled: Boolean(videoId),
+    retry: 1,
+  });
+  const mediaList = useQuery({
+    queryKey: ['media'],
+    queryFn: () => getMediaAssets(1, 200),
     retry: 1,
   });
   const markers = useQuery({
@@ -373,8 +381,14 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
         orphaned: overlay.orphaned,
         config: overlay.config,
       })),
+      advanced: outputSettings.data?.advanced ?? DEFAULT_ADVANCED_OUTPUT_SETTINGS,
+      watermarkMediaPath: (() => {
+        const watermark = outputSettings.data?.advanced.watermark;
+        if (!watermark) return null;
+        return mediaList.data?.data.find((asset) => asset.id === watermark.mediaId)?.path ?? null;
+      })(),
     });
-  }, [detail, transcript.data, outputSettings.data]);
+  }, [detail, transcript.data, outputSettings.data, mediaList.data]);
 
   const keptMs = useMemo(
     () =>
@@ -806,6 +820,19 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             detail={detail}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
+          />
+
+          <AutoEditPanel
+            projectId={projectId}
+            hasTranscript={Boolean(transcript.data?.wordCount)}
+            onMessage={setMessage}
+            onCompleted={() => {
+              void queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+              void queryClient.invalidateQueries({ queryKey: ['versions', projectId] });
+              void queryClient.invalidateQueries({ queryKey: ['output', projectId] });
+              void queryClient.invalidateQueries({ queryKey: ['exports', projectId] });
+              void queryClient.invalidateQueries({ queryKey: ['transcript', videoId ?? ''] });
+            }}
           />
 
           <Card>

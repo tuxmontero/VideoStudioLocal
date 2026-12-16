@@ -15,6 +15,12 @@ const defaultProps: ExportProps = {
   background: '#000000',
   muted: false,
   overlays: [],
+  advanced: {
+    transition: { type: 'none', durationInFrames: 0 },
+    watermark: null,
+    progressBar: null,
+    hookCard: null,
+  },
 };
 
 export const RemotionRoot: FC = () => {

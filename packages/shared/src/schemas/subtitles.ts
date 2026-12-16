@@ -2,7 +2,14 @@ import { z } from 'zod';
 
 export const SUBTITLE_FONT_FAMILIES = ['Inter', 'Liberation Sans', 'DejaVu Sans'] as const;
 export const SUBTITLE_POSITIONS = ['top', 'center', 'bottom'] as const;
-export const SUBTITLE_ANIMATIONS = ['word', 'phrase', 'none'] as const;
+export const SUBTITLE_ANIMATIONS = [
+  'word',
+  'phrase',
+  'none',
+  'pop',
+  'bounce',
+  'karaoke',
+] as const;
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color hexadecimal #rrggbb');
 

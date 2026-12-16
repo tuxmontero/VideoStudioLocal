@@ -50,7 +50,10 @@ F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y ampl�
 `exports`; F4b añade `media_assets` (biblioteca de imágenes/clips) y `edl_overlays`
 (overlays de medios y anotaciones vectoriales en source time); F5 añade `markers`
 (notas y tomas falsas ligadas al vídeo) y `teleprompter_scripts`; F6 añade
-`ai_providers` (claves cifradas AES-256-GCM con `db/secret.key`) y `ai_suggestions`.
+`ai_providers` (claves cifradas AES-256-GCM con `db/secret.key`) y `ai_suggestions`; F7 añade
+`advanced_json` en `project_output_settings` (branding/transición), `project_automations`
+(receta de autoedición) y `watch_imports` (carpeta vigilada); los ajustes de watch se
+guardan en `settings` (clave `watch_folder`).
 
 ## Pipeline de F1
 
@@ -275,6 +278,45 @@ OpenAICompatibleProvider ◀── generateStructured (json_schema → fallback 
   marca `applied`/`rejected`. Transcripciones largas se trocean por
   `chunkTranscriptForTokenBudget()` (máx. 10 fragmentos) y se combinan.
 
+## Pipeline de F7
+
+```
+Composición Remotion:
+  base (SegmentPlayer con fade) → OverlayLayer → BrandingLayer (marca, barra, gancho) → subtítulos (word/pop/bounce/karaoke)
+  audio FFmpeg: afade in/out por tramo cuando transition=fade
+
+Automatizaciones:
+  POST /api/projects/:id/automation/run ──▶ job auto_edit
+       ├─ analyzeSilences() (volumedetect → silencedetect → silences) ──▶ applySilence (versión)
+       ├─ removeFillers() si hay transcripción (versión)
+       ├─ subtitlesEnabled = true
+       └─ exportAfter → ExportsService.createQueued() → job export_video (lo arranca JobRunner al hacer settle)
+
+  ${DATA_DIR}/watch/ ──poll 5 s + estabilidad──▶ WatchService.scanOnce()
+       VideoService.ingest() (copia + SHA-256 + original 0444) ──▶ prepare_video + proyecto opcional
+       watch_imports (ingested/duplicate/error) evita reprocesar; el fichero de watch no se toca
+```
+
+- **Composición avanzada**: `AdvancedOutputSettings` por proyecto (transición `none|fade`,
+  marca de agua de la biblioteca, barra de progreso y tarjeta de gancho). Se convierte en
+  `RenderAdvanced` en `buildExportProps`; el export guarda `advanced` y
+  `watermarkMediaPath` en `params_json` (compatible con params antiguos por defaults).
+  Un medio usado como marca de agua no se puede borrar (409).
+- **Transición fade**: sin solapar segmentos ni cambiar la duración; opacidad a negro en
+  los bordes del segmento y `afade` acotado a la mitad del tramo en la voz.
+- **Subtítulos avanzados**: animaciones `pop`, `bounce` y `karaoke` además de
+  `word`/`phrase`/`none`; mismo `CaptionOverlay` en Player y render.
+- **Autoedición**: job `auto_edit` pausable y sin carril; analiza silencios con
+  `analyzeSilences()` (compartida con `detect_silence`), aplica cortes de silencio y
+  muletillas con versiones `automatización: …`, activa subtítulos y opcionalmente
+  encola un export. Cancelar durante el FFmpeg no muta el proyecto; sin cambios no crea
+  versiones vacías. `422` al encolar si se piden subtítulos sin transcripción.
+- **Carpeta vigilada**: desactivada por defecto; al activarla en `#/automations` un
+  intervalo de 5 s (unref) escanea `DATA_DIR/watch`, exige dos pasadas estables e
+  ingiere por copia; registra cada intento en `watch_imports` para no repetir; un
+  duplicado por SHA-256 queda como `duplicate`; los errores se registran sin romper el
+  watcher. Nunca mueve ni borra ficheros de `watch/`.
+
 ## API y eventos
 
 | Ruta | Uso |
@@ -321,6 +363,9 @@ OpenAICompatibleProvider ◀── generateStructured (json_schema → fallback 
 | `POST /api/ai/providers/:id/chat/stream` | SSE cancelable (`delta`/`done`/`error`); 428 si Internet sin confirmar |
 | `GET/POST /api/projects/:id/suggestions` | historial / generar propuesta (no aplica nada) |
 | `POST .../suggestions/:id/apply` · `reject` · `DELETE .../:id` | aplicar (cuts/overlays), descartar o borrar del historial |
+| `GET/PUT /api/projects/:id/automation` | receta de autoedición (silencios, muletillas, subtítulos, export) |
+| `POST /api/projects/:id/automation/run` | encola `auto_edit` (202); 422 si subtítulos sin transcripción |
+| `GET/PUT /api/watch` · `GET /api/watch/imports` | carpeta vigilada: ajustes + estado/historial de importaciones |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
@@ -357,6 +402,8 @@ SWR ni fetch suelto en componentes.
 | grabación y marcadores | `apps/server/src/services/recordings.ts`, `markers.ts`, `apps/web/src/pages/record.tsx`, `lib/recorder.ts` |
 | teleprompter | `apps/web/src/components/teleprompter.tsx`, `apps/server/src/services/scripts.ts` |
 | IA: proveedores, cifrado, structured y sugerencias | `apps/server/src/services/ai/`, `packages/shared/src/ai/`, `apps/web/src/pages/ai.tsx`, `components/suggestions-panel.tsx` |
+| Composición avanzada y autoedición | `packages/remotion/src/BrandingLayer.tsx`, `SegmentPlayer.tsx`, `apps/server/src/services/automation.ts` |
+| Carpeta vigilada | `apps/server/src/services/watch.ts`, `apps/web/src/pages/automations.tsx` |
 | API y eventos | `apps/server/src/app.ts`, `routes/`, `ws/` |
 | panel | `apps/web/src/pages/`, `components/ui/` |
 | composición 9:16 | `packages/remotion/src/` |

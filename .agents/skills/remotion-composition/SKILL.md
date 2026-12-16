@@ -10,8 +10,9 @@ description: Composición 9:16 de Video Studio en Remotion (subtítulos, overlay
 - `packages/remotion/src/entry.ts` registra `Root.tsx`, que da de alta `VerticalMonologue`.
 - 1080×1920, 30 fps. El tamaño y el fps NO se negocian: Instagram/TikTok/Shorts ya están normalizados.
 - La duración se calcula con `calculateMetadata` a partir de `props.durationInFrames`, derivada de la EDL por `buildExportProps()`; nunca se hardcodea.
-- Props (`ExportProps` en `packages/shared/src/export/props.ts`): `segments` (src, sourceStartFrame, durationInFrames, fromFrame), `captions` (cues en tiempo de salida), `style` (`SubtitleStyle`), `subtitlesEnabled`, `background`, `muted`, `overlays` (`RenderOverlay[]`: mediaUrl, fromFrame/durationInFrames, config de layout/rect/anotación).
-- Orden de capas: vídeo base → `OverlayLayer` (media y `AnnotationShape` SVG) → `CaptionOverlay`. Con `split_top`/`split_bottom` activo, `VideoComposition` reencuadra el vídeo base en la mitad opuesta.
+- Props (`ExportProps` en `packages/shared/src/export/props.ts`): `segments` (src, sourceStartFrame, durationInFrames, fromFrame), `captions` (cues en tiempo de salida), `style` (`SubtitleStyle`; animaciones `word|phrase|none|pop|bounce|karaoke`), `subtitlesEnabled`, `background`, `muted`, `overlays` (`RenderOverlay[]`), `advanced` (`RenderAdvanced`: transición fade en frames, marca de agua, barra de progreso y tarjeta de gancho; se construye con `buildExportProps({ advanced, watermarkMediaPath, mediaBaseUrl })`).
+- Orden de capas: vídeo base (`SegmentPlayer` con opacity por frame cuando `transition=fade`) → `OverlayLayer` → `BrandingLayer` (marca/barra/gancho) → `CaptionOverlay`. Con `split_top`/`split_bottom` activo, `VideoComposition` reencuadra el vídeo base en la mitad opuesta.
+- La transición fade NO cambia la duración: la opacidad baja a negro en los bordes del segmento y el audio aplica `afade` in/out por tramo en `buildAudioGraph` (duración acotada a la mitad del segmento).
 - Las URLs de medios de overlay son `/library/...` en preview y `http://127.0.0.1:<puerto>/library/...` en render (`/original/...` para el vídeo base). Los vídeos overlay van `muted` y el audio solo está en la pista mezclada por FFmpeg.
 
 ## Paridad preview ↔ render

@@ -100,7 +100,7 @@ const setup = (): Fixture => {
   mkdirSync(join(dataDir, 'uploads', VIDEO_ID), { recursive: true });
   writeFileSync(join(dataDir, 'uploads', VIDEO_ID, 'original.mp4'), 'original');
 
-  const outputs = new OutputService({ config, outputs: outputsRepo, projects, logger });
+  const outputs = new OutputService({ config, outputs: outputsRepo, projects, media, logger });
   const service = new ExportsService({
     config,
     projects,
@@ -415,6 +415,48 @@ describe('OutputService y ExportsService', () => {
       outputWindow: { startMs: 100, endMs: 1100 },
       orphaned: false,
     });
+  });
+
+  it('el snapshot del export incluye la composición avanzada y la marca de agua', () => {
+    fixture.media.insert({
+      id: 'media-wm',
+      kind: 'image',
+      originalName: 'marca.png',
+      path: 'media/library/media-wm/asset.png',
+      thumbPath: 'media/library/media-wm/thumb.jpg',
+      mime: 'image/png',
+      width: 512,
+      height: 512,
+      durationMs: null,
+      sizeBytes: 100,
+      sha256: 'd'.repeat(64),
+    });
+    fixture.outputs.update(projectId, {
+      advanced: {
+        transition: { type: 'fade', durationMs: 300 },
+        watermark: { mediaId: 'media-wm', corner: 'tr', widthRatio: 0.2, opacity: 0.8, marginPx: 20 },
+        progressBar: { color: '#ffffff', heightPx: 6, position: 'bottom', marginPx: 0 },
+        hookCard: {
+          text: 'Gancho',
+          durationMs: 2500,
+          position: 'center',
+          fontSize: 76,
+          color: '#ffffff',
+          backgroundColor: '#09090b',
+          backgroundOpacity: 0.72,
+          animation: 'pop',
+          uppercase: false,
+        },
+      },
+    });
+    const created = fixture.service.createQueued(projectId);
+    const params = JSON.parse(fixture.exports.params(created.exportId) ?? '{}') as {
+      advanced: { transition: { type: string }; watermark: { mediaId: string } | null };
+      watermarkMediaPath: string | null;
+    };
+    expect(params.advanced.transition.type).toBe('fade');
+    expect(params.advanced.watermark?.mediaId).toBe('media-wm');
+    expect(params.watermarkMediaPath).toBe('media/library/media-wm/asset.png');
   });
 
   it('sin transcripción con subtítulos activos devuelve 422', () => {

@@ -13,6 +13,7 @@ import { createLogger } from './logging.js';
 import { openDatabase, type Db } from './db/client.js';
 import { defaultMigrationsDir, runMigrations } from './db/migrate.js';
 import { createAIProvidersRepo } from './db/ai-providers.js';
+import { createAutomationsRepo } from './db/automations.js';
 import { createCutsRepo } from './db/edl-cuts.js';
 import { createExportsRepo } from './db/exports.js';
 import { createHardwareRepo } from './db/hardware.js';
@@ -23,14 +24,17 @@ import { createOutputSettingsRepo } from './db/output-settings.js';
 import { createOverlaysRepo } from './db/overlays.js';
 import { createProjectsRepo } from './db/projects.js';
 import { createScriptsRepo } from './db/scripts.js';
+import { createSettingsRepo } from './db/settings.js';
 import { createSilencesRepo } from './db/silences.js';
 import { createSubtitleStylesRepo } from './db/subtitle-styles.js';
 import { createSuggestionsRepo } from './db/suggestions.js';
 import { createTranscriptsRepo } from './db/transcripts.js';
 import { createVersionsRepo } from './db/versions.js';
+import { createWatchImportsRepo } from './db/watch-imports.js';
 import { createVideosRepo } from './db/videos.js';
 import { createFfprobe } from './media/ffprobe.js';
 import { registerAIRoutes } from './routes/ai.js';
+import { registerAutomationRoutes } from './routes/automations.js';
 import { registerExportRoutes } from './routes/exports.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerHardwareRoutes } from './routes/hardware.js';
@@ -50,6 +54,7 @@ import { createPrepareVideoHandler } from './services/prepare-video.js';
 import { ProjectService } from './services/projects.js';
 import { AIProviderService } from './services/ai/providers.js';
 import { SuggestionsService } from './services/ai/suggestions.js';
+import { AutomationService, createAutoEditHandler } from './services/automation.js';
 import { createExportHandler, ExportsService } from './services/exports.js';
 import { MarkersService } from './services/markers.js';
 import { MediaService } from './services/media.js';
@@ -62,6 +67,7 @@ import { SubtitleStylesService } from './services/subtitle-styles.js';
 import { createTranscribeHandler } from './services/transcribe.js';
 import { TranscriptService } from './services/transcripts.js';
 import { VideoService } from './services/videos.js';
+import { WatchService } from './services/watch.js';
 import { WhisperClient } from './services/whisper-client.js';
 import { EventHub } from './ws/hub.js';
 
@@ -121,6 +127,9 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const scriptsRepo = createScriptsRepo(db);
   const aiProvidersRepo = createAIProvidersRepo(db);
   const suggestionsRepo = createSuggestionsRepo(db);
+  const automationsRepo = createAutomationsRepo(db);
+  const watchImportsRepo = createWatchImportsRepo(db);
+  const settingsRepo = createSettingsRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -158,6 +167,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     ffmpeg,
     probe: ffprobe,
     logger,
+    watermarkUsers: (mediaId) => outputSettingsRepo.projectsUsingWatermark(mediaId).length,
   });
   const recordings = new RecordingsService({
     config,
@@ -207,6 +217,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     config,
     outputs: outputSettingsRepo,
     projects: projectsRepo,
+    media: mediaRepo,
     logger,
   });
   const styles = new SubtitleStylesService(subtitleStylesRepo);
@@ -231,6 +242,29 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     ffmpeg,
     probe: ffprobe,
     renderWorker,
+    logger,
+  });
+  const automation = new AutomationService({
+    projects: projectsRepo,
+    videos: videosRepo,
+    transcripts: transcriptsRepo,
+    automations: automationsRepo,
+    outputs,
+    jobsRepo,
+    logger,
+  });
+  const autoEdit = createAutoEditHandler({
+    config,
+    db,
+    projects: projectsRepo,
+    videos: videosRepo,
+    transcripts: transcriptsRepo,
+    silences: silencesRepo,
+    projectService: projects,
+    outputs,
+    exportsService,
+    jobsRepo,
+    ffmpeg,
     logger,
   });
   const detectSilence = createDetectSilenceHandler({
@@ -262,11 +296,14 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
       detect_silence: detectSilence,
       transcribe,
       export_video: exportVideo,
+      auto_edit: autoEdit,
     },
     // La detección solo decodifica audio y la transcripción es un flujo HTTP:
     // ninguno reserva carril de encoder. Una sola transcripción a la vez (VRAM).
     planStart: (job) => {
-      if (job.type === 'detect_silence') return { ok: true, decision: null };
+      if (job.type === 'detect_silence' || job.type === 'auto_edit') {
+        return { ok: true, decision: null };
+      }
       if (job.type === 'transcribe') {
         if (jobs.activeType('transcribe') > 0) {
           return { ok: false, reason: 'lanes-busy', detail: 'Ya hay una transcripción en curso.' };
@@ -303,6 +340,17 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
           .filter((lane) => lane.enabled)
           .reduce((sum, lane) => sum + lane.concurrency, 0),
       ),
+  });
+
+  const watch = new WatchService({
+    config,
+    videoService: videos,
+    projects,
+    jobsRepo,
+    jobs,
+    imports: watchImportsRepo,
+    settings: settingsRepo,
+    logger,
   });
 
   const services: AppServices = {
@@ -361,6 +409,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   registerMarkerRoutes(app, { markers });
   registerScriptRoutes(app, { scripts });
   registerAIRoutes(app, { providers: aiProviders, suggestions });
+  registerAutomationRoutes(app, { automation, watch, jobs });
   registerProjectRoutes(app, { projects, jobsRepo, jobs });
   registerExportRoutes(app, {
     config,
@@ -480,10 +529,12 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
       logger.warn({ orphanExports }, 'exports interrumpidos por reinicio marcados');
     }
     jobs.start();
+    watch.start();
     hardware.ensureProbe();
   });
 
   app.addHook('onClose', async () => {
+    watch.stop();
     jobs.shutdown();
     db.close();
   });

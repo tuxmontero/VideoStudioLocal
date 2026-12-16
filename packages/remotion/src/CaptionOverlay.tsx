@@ -15,7 +15,7 @@ export interface CaptionOverlayProps {
   style: SubtitleStyle;
 }
 
-/** Capa de subtítulos: resalta la palabra activa en tiempo de salida. */
+/** Capa de subtítulos: resalta/anima la palabra activa en tiempo de salida. */
 export const CaptionOverlay: FC<CaptionOverlayProps> = ({ captions, style }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -69,23 +69,41 @@ export const CaptionOverlay: FC<CaptionOverlayProps> = ({ captions, style }) => 
       >
         {cue.words.map((word, index) => {
           const active = timeMs >= word.startMs && timeMs <= word.endMs;
-          const highlight =
-            style.animation === 'phrase'
-              ? true
-              : style.animation === 'word'
-                ? active
-                : false;
-          const rgb = highlight ? style.highlightColor : style.color;
+          const duration = Math.max(1, word.endMs - word.startMs);
+          const progress = Math.max(0, Math.min(1, (timeMs - word.startMs) / duration));
+          const animation = style.animation;
+          const color =
+            animation === 'phrase' ||
+            ((animation === 'word' || animation === 'pop' || animation === 'bounce') && active)
+              ? style.highlightColor
+              : style.color;
+
+          const styleObj: React.CSSProperties = {
+            WebkitTextStrokeWidth: style.outlineWidth > 0 ? style.outlineWidth : 0,
+            WebkitTextStrokeColor: style.outlineColor,
+            paintOrder: 'stroke fill',
+          };
+
+          if (animation === 'karaoke' && active) {
+            const pct = Math.round(progress * 100);
+            styleObj.color = 'transparent';
+            styleObj.backgroundImage = `linear-gradient(90deg, ${style.highlightColor} ${pct}%, ${style.color} ${pct}%)`;
+            styleObj.WebkitBackgroundClip = 'text';
+            styleObj.backgroundClip = 'text';
+          } else {
+            styleObj.color = color;
+          }
+          if (animation === 'pop' && active) {
+            const scale = 1 + 0.12 * Math.sin(Math.PI * progress);
+            styleObj.transform = `scale(${scale.toFixed(3)})`;
+            styleObj.display = 'inline-block';
+          } else if (animation === 'bounce' && active) {
+            const offset = -0.12 * Math.sin(Math.PI * progress);
+            styleObj.transform = `translateY(${offset.toFixed(3)}em)`;
+            styleObj.display = 'inline-block';
+          }
           return (
-            <span
-              key={`${index}-${word.startMs}`}
-              style={{
-                color: rgb,
-                WebkitTextStrokeWidth: style.outlineWidth > 0 ? style.outlineWidth : 0,
-                WebkitTextStrokeColor: style.outlineColor,
-                paintOrder: 'stroke fill',
-              }}
-            >
+            <span key={`${index}-${word.startMs}`} style={styleObj}>
               {word.text}
             </span>
           );

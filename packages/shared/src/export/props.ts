@@ -6,6 +6,10 @@ import type {
   MediaOverlayConfig,
   OverlayKind,
 } from '../schemas/overlays.js';
+import {
+  DEFAULT_ADVANCED_OUTPUT_SETTINGS,
+  type AdvancedOutputSettings,
+} from '../schemas/advanced-output.js';
 import { buildCaptionCues, type CaptionCue } from '../subtitles/captions.js';
 
 export const EXPORT_FPS = 30;
@@ -28,6 +32,40 @@ export interface OverlayForExport {
   config: MediaOverlayConfig | AnnotationConfig;
   mediaDurationMs?: number | null;
 }
+
+export type RenderWatermark = {
+  url: string;
+  corner: 'tl' | 'tr' | 'bl' | 'br';
+  widthRatio: number;
+  opacity: number;
+  marginPx: number;
+};
+
+export type RenderProgressBar = {
+  color: string;
+  heightPx: number;
+  position: 'top' | 'bottom';
+  marginPx: number;
+};
+
+export type RenderHookCard = {
+  text: string;
+  durationInFrames: number;
+  position: 'top' | 'center' | 'bottom';
+  fontSize: number;
+  color: string;
+  backgroundColor: string | null;
+  backgroundOpacity: number;
+  animation: 'none' | 'fade' | 'pop' | 'slide';
+  uppercase: boolean;
+};
+
+export type RenderAdvanced = {
+  transition: { type: 'none' | 'fade'; durationInFrames: number };
+  watermark: RenderWatermark | null;
+  progressBar: RenderProgressBar | null;
+  hookCard: RenderHookCard | null;
+};
 
 /** Overlay con la info ya convertida a frames para Remotion. */
 export type RenderOverlay = {
@@ -67,6 +105,7 @@ export type ExportProps = {
   /** true en el render final (el audio va en pista separada). */
   muted: boolean;
   overlays: RenderOverlay[];
+  advanced: RenderAdvanced;
 };
 
 export interface BuildExportPropsInput {
@@ -81,6 +120,9 @@ export interface BuildExportPropsInput {
   overlays?: readonly OverlayForExport[];
   /** Base para URLs de medios en render (p. ej. http://127.0.0.1:3000). */
   mediaBaseUrl?: string;
+  advanced?: AdvancedOutputSettings;
+  /** Ruta relativa del medio de la marca de agua (media/library/...). */
+  watermarkMediaPath?: string | null;
 }
 
 const msToFrame = (ms: number, fps: number): number => Math.round((ms * fps) / 1000);
@@ -144,6 +186,51 @@ export function buildExportProps(input: BuildExportPropsInput): ExportProps {
       a.id.localeCompare(b.id),
   );
 
+  const advancedInput = input.advanced ?? DEFAULT_ADVANCED_OUTPUT_SETTINGS;
+  const transitionFrames =
+    advancedInput.transition.type === 'fade'
+      ? Math.max(0, Math.round((advancedInput.transition.durationMs * fps) / 1000))
+      : 0;
+  const watermark =
+    advancedInput.watermark && input.watermarkMediaPath
+      ? {
+          url: `${input.mediaBaseUrl ?? ''}${mediaPathToUrl(input.watermarkMediaPath)}`,
+          corner: advancedInput.watermark.corner,
+          widthRatio: advancedInput.watermark.widthRatio,
+          opacity: advancedInput.watermark.opacity,
+          marginPx: advancedInput.watermark.marginPx,
+        }
+      : null;
+  const progressBar = advancedInput.progressBar
+    ? { ...advancedInput.progressBar }
+    : null;
+  const hookCard =
+    advancedInput.hookCard && advancedInput.hookCard.text.trim() && cursor > 0
+      ? {
+          text: advancedInput.hookCard.text.trim(),
+          durationInFrames: Math.max(
+            1,
+            Math.min(
+              cursor,
+              Math.round((advancedInput.hookCard.durationMs * fps) / 1000),
+            ),
+          ),
+          position: advancedInput.hookCard.position,
+          fontSize: advancedInput.hookCard.fontSize,
+          color: advancedInput.hookCard.color,
+          backgroundColor: advancedInput.hookCard.backgroundColor,
+          backgroundOpacity: advancedInput.hookCard.backgroundOpacity,
+          animation: advancedInput.hookCard.animation,
+          uppercase: advancedInput.hookCard.uppercase,
+        }
+      : null;
+  const advanced: RenderAdvanced = {
+    transition: { type: advancedInput.transition.type, durationInFrames: transitionFrames },
+    watermark,
+    progressBar,
+    hookCard,
+  };
+
   return {
     fps,
     width: EXPORT_WIDTH,
@@ -156,5 +243,6 @@ export function buildExportProps(input: BuildExportPropsInput): ExportProps {
     background: input.background ?? '#000000',
     muted: input.muted ?? false,
     overlays,
+    advanced,
   };
 }

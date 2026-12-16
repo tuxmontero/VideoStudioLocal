@@ -312,3 +312,26 @@ transcripciones que no caben en `contextTokens` se parten en hasta 10 fragmentos
 hacen varias llamadas; si no caben, sube `contextTokens` o usa un modelo con más
 contexto. Los logs solo muestran ids, tipo, modelo, fragmentos y latencia: nunca el texto
 ni la clave.
+
+## F7: autoedición, composición avanzada y carpeta vigilada
+
+- **Autoedición 422 «Transcribe el vídeo antes de activar subtítulos»**: la receta pide
+  subtítulos (o va a exportar con subtítulos activos) y el vídeo no tiene transcripción
+  con palabras. Transcribe primero o desactiva «Activar subtítulos».
+- **Autoedición terminada pero sin versiones nuevas**: no había silencios ni muletillas
+  que cortar (es intencionado: no se crean versiones vacías). Si el export falla al
+  encolarse porque ya había uno activo, la edición ya aplicada sigue en el historial y
+  se puede reintentar el export.
+- **La transición fade no aparece**: la transición solo se nota en los bordes de cada
+  tramo conservado; si todos los cortes están desactivados hay un único tramo y no hay
+  borde interno. La barra/marca/gancho son capas de Remotion: si no se ven en render,
+  revisa que el ajuste esté guardado (`PUT /api/projects/:id/output` incluye
+  `advanced`) y que la imagen de la marca exista (borrar un medio usado como marca de
+  agua devuelve 409).
+- **Carpeta vigilada no importa un archivo**: comprueba que está activada en
+  Automatizaciones, que la extensión es de vídeo admitida (mp4, mov, m4v, webm, mkv), que
+  el archivo lleva al menos ~5–7 s sin cambiar (estabilidad) y que no estás viendo una
+  fila `error` o `duplicate` en el historial. La app nunca borra ni mueve el archivo de
+  `watch/`; si lo borras tú, el vídeo copiado sigue en la biblioteca. Si el servidor
+  estaba reiniciando, el watcher se reanuda en `onReady` según el ajuste guardado y
+  `watch_imports` evita reprocesar.

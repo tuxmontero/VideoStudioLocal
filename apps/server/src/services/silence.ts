@@ -15,7 +15,7 @@ import type { SilencesRepo } from '../db/silences.js';
 import type { VideosRepo } from '../db/videos.js';
 import { HttpError } from '../http-error.js';
 import { resolveSafePath } from '../media/paths.js';
-import type { FfmpegRunner } from './ffmpeg-runner.js';
+import type { FfmpegRunner, ProcessControls } from './ffmpeg-runner.js';
 import type { JobHandler } from './jobs.js';
 
 interface DetectDeps {
@@ -26,6 +26,81 @@ interface DetectDeps {
   jobsRepo: JobsRepo;
   runner: FfmpegRunner;
   logger: Logger;
+}
+
+export interface SilenceAnalysisOptions {
+  originalPath: string;
+  durationMs: number;
+  presetName: SilencePreset;
+  runner: FfmpegRunner;
+  signal?: AbortSignal;
+  onSpawn?: (controls: ProcessControls | null) => void;
+  onProgress?: (fraction: number, stage: 'nivel' | 'silencios') => void;
+}
+
+export interface SilenceAnalysisResult {
+  meanVolumeDb: number | null;
+  gainDb: number;
+  params: { noiseDb: number; minDurationMs: number; paddingMs: number; gainDb: number };
+  ranges: Array<{ startMs: number; endMs: number }>;
+}
+
+/**
+ * Análisis de silencios reutilizable por detect_silence y auto_edit:
+ * volumedetect (para nivel medio y ganancia de análisis) + silencedetect
+ * con el preset y padding aplicado a los rangos.
+ */
+export async function analyzeSilences(
+  options: SilenceAnalysisOptions,
+): Promise<SilenceAnalysisResult> {
+  const preset = SILENCE_PRESETS[options.presetName];
+  if (!preset) throw new Error(`Preset de silencio desconocido: ${options.presetName}`);
+
+  options.onProgress?.(0, 'nivel');
+  const analysis = await options.runner.run({
+    args: ['-vn', '-i', options.originalPath, '-af', 'volumedetect', '-f', 'null', '-'],
+    logLevel: 'info',
+    signal: options.signal,
+    onSpawn: options.onSpawn,
+  });
+  options.onSpawn?.(null);
+  if (options.signal?.aborted) throw new Error('Job cancelado.');
+  const meanVolumeDb = parseMeanVolume(analysis.stderr);
+  const gainDb = pickAnalysisGain(meanVolumeDb);
+
+  const durationSeconds = (preset.minDurationMs / 1000).toFixed(2);
+  const detector = `silencedetect=noise=${preset.noiseDb}dB:d=${durationSeconds}`;
+  // La ganancia se aplica SOLO al análisis: el original nunca se normaliza.
+  const filter = gainDb > 0 ? `volume=${gainDb}dB,${detector}` : detector;
+
+  options.onProgress?.(0, 'silencios');
+  const detection = await options.runner.run({
+    args: ['-vn', '-i', options.originalPath, '-af', filter, '-f', 'null', '-'],
+    logLevel: 'info',
+    durationMs: options.durationMs,
+    signal: options.signal,
+    onSpawn: options.onSpawn,
+    onProgress: (fraction) => options.onProgress?.(fraction, 'silencios'),
+  });
+  options.onSpawn?.(null);
+  if (options.signal?.aborted) throw new Error('Job cancelado.');
+
+  const raw = parseSilenceOutput(detection.stderr, options.durationMs);
+  const planned = planSilenceCuts(raw, {
+    paddingMs: preset.paddingMs,
+    sourceDurationMs: options.durationMs,
+  });
+  return {
+    meanVolumeDb,
+    gainDb,
+    params: {
+      noiseDb: preset.noiseDb,
+      minDurationMs: preset.minDurationMs,
+      paddingMs: preset.paddingMs,
+      gainDb,
+    },
+    ranges: planned.map((cut) => ({ startMs: cut.sourceInMs, endMs: cut.sourceOutMs })),
+  };
 }
 
 interface DetectPayload {
@@ -43,9 +118,9 @@ const parsePayload = (raw: string | null): DetectPayload => {
 };
 
 /**
- * Job `detect_silence`: mide el nivel medio y busca silencios con
- * `silencedetect`. No toca la EDL: guarda una propuesta en
- * `silence_detections` que la persona usuaria aplica a mano.
+ * Job detect_silence: mide el nivel medio y busca silencios con
+ * silencedetect. No toca la EDL: guarda una propuesta en
+ * silence_detections que la persona usuaria aplica a mano.
  */
 export function createDetectSilenceHandler(deps: DetectDeps): JobHandler {
   return async (ctx) => {
@@ -63,44 +138,17 @@ export function createDetectSilenceHandler(deps: DetectDeps): JobHandler {
     const originalPath = resolveSafePath(config.DATA_DIR, relative);
 
     const presetName = payload.preset ?? project.silencePreset;
-    const preset = SILENCE_PRESETS[presetName];
-    if (!preset) throw new Error(`Preset de silencio desconocido: ${presetName}`);
-
-    // --- 1. Nivel medio (para saber si hay que subir el análisis) -----------
-    ctx.progress(2, 'nivel');
-    const analysis = await runner.run({
-      args: ['-vn', '-i', originalPath, '-af', 'volumedetect', '-f', 'null', '-'],
-      logLevel: 'info',
-      signal: ctx.signal,
-      onSpawn: ctx.registerProcess,
-    });
-    ctx.registerProcess(null);
-    const meanVolumeDb = parseMeanVolume(analysis.stderr);
-    const gainDb = pickAnalysisGain(meanVolumeDb);
-    if (ctx.signal.aborted) throw new Error('Job cancelado.');
-
-    // --- 2. Silencios -------------------------------------------------------
-    const durationSeconds = (preset.minDurationMs / 1000).toFixed(2);
-    const detector = `silencedetect=noise=${preset.noiseDb}dB:d=${durationSeconds}`;
-    // La ganancia se aplica SOLO al análisis: el original nunca se normaliza.
-    const filter = gainDb > 0 ? `volume=${gainDb}dB,${detector}` : detector;
-
-    ctx.progress(15, 'silencios');
-    const detection = await runner.run({
-      args: ['-vn', '-i', originalPath, '-af', filter, '-f', 'null', '-'],
-      logLevel: 'info',
+    const result = await analyzeSilences({
+      originalPath,
       durationMs: video.durationMs,
+      presetName,
+      runner,
       signal: ctx.signal,
       onSpawn: ctx.registerProcess,
-      onProgress: (fraction) => ctx.progress(Math.round(15 + fraction * 82), 'silencios'),
-    });
-    ctx.registerProcess(null);
-    if (ctx.signal.aborted) throw new Error('Job cancelado.');
-
-    const ranges = parseSilenceOutput(detection.stderr, video.durationMs);
-    const planned = planSilenceCuts(ranges, {
-      paddingMs: preset.paddingMs,
-      sourceDurationMs: video.durationMs,
+      onProgress: (fraction, stage) => {
+        if (stage === 'nivel') return;
+        ctx.progress(Math.round(15 + fraction * 82), 'silencios');
+      },
     });
 
     const record = silences.insert({
@@ -108,14 +156,9 @@ export function createDetectSilenceHandler(deps: DetectDeps): JobHandler {
       projectId: project.id,
       jobId: ctx.job.id,
       preset: presetName,
-      params: {
-        noiseDb: preset.noiseDb,
-        minDurationMs: preset.minDurationMs,
-        paddingMs: preset.paddingMs,
-        gainDb,
-      },
-      ranges: planned.map((cut) => ({ startMs: cut.sourceInMs, endMs: cut.sourceOutMs })),
-      meanVolumeDb,
+      params: result.params,
+      ranges: result.ranges,
+      meanVolumeDb: result.meanVolumeDb,
     });
 
     ctx.progress(100, 'listo');
@@ -124,8 +167,8 @@ export function createDetectSilenceHandler(deps: DetectDeps): JobHandler {
         projectId: project.id,
         detectionId: record.id,
         preset: presetName,
-        ranges: planned.length,
-        gainDb,
+        ranges: result.ranges.length,
+        gainDb: result.gainDb,
       },
       'silencios detectados',
     );

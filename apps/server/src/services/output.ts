@@ -1,14 +1,17 @@
 import { existsSync } from 'node:fs';
 import type { Logger } from 'pino';
 import {
+  DEFAULT_ADVANCED_OUTPUT_SETTINGS,
   DEFAULT_AUDIO_SETTINGS,
   DEFAULT_SUBTITLE_STYLE,
   OutputSettingsSchema,
+  type AdvancedOutputSettings,
   type AudioSettings,
   type OutputSettings,
   type SubtitleStyle,
 } from '@videostudio/shared';
 import type { Config } from '../config.js';
+import type { MediaRepo } from '../db/media.js';
 import type { OutputSettingsRepo } from '../db/output-settings.js';
 import type { ProjectsRepo } from '../db/projects.js';
 import { HttpError } from '../http-error.js';
@@ -19,12 +22,14 @@ interface OutputServiceDeps {
   outputs: OutputSettingsRepo;
   projects: ProjectsRepo;
   logger: Logger;
+  media?: MediaRepo;
 }
 
 export interface OutputPatch {
   subtitlesEnabled?: boolean;
   subtitleStyle?: SubtitleStyle;
   audio?: AudioSettings;
+  advanced?: AdvancedOutputSettings;
 }
 
 /** Ajustes de salida por proyecto: subtítulos y cadena de audio. */
@@ -39,6 +44,7 @@ export class OutputService {
         subtitlesEnabled: false,
         subtitleStyle: DEFAULT_SUBTITLE_STYLE,
         audio: DEFAULT_AUDIO_SETTINGS,
+        advanced: DEFAULT_ADVANCED_OUTPUT_SETTINGS,
       };
     }
     return OutputSettingsSchema.parse(stored.settings);
@@ -50,10 +56,23 @@ export class OutputService {
       subtitlesEnabled: patch.subtitlesEnabled ?? current.subtitlesEnabled,
       subtitleStyle: patch.subtitleStyle ?? current.subtitleStyle,
       audio: patch.audio ?? current.audio,
+      advanced: patch.advanced ?? current.advanced,
     });
     this.validateMusic(projectId, next.audio);
+    this.validateWatermark(next.advanced);
     this.deps.outputs.save(projectId, next);
     return next;
+  }
+
+  validateWatermark(advanced: AdvancedOutputSettings): void {
+    const watermark = advanced.watermark;
+    if (!watermark) return;
+    if (!this.deps.media) return;
+    const asset = this.deps.media.byId(watermark.mediaId);
+    if (!asset) throw new HttpError(422, 'La imagen de la marca de agua ya no existe.');
+    if (asset.kind !== 'image') {
+      throw new HttpError(400, 'La marca de agua debe ser una imagen de la biblioteca.');
+    }
   }
 
   validateMusic(projectId: string, audio: AudioSettings): void {

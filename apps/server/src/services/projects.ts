@@ -314,7 +314,12 @@ export class ProjectService {
   }
 
   /** Convierte una detección en cortes reales. Nada se aplica sin esta llamada. */
-  applySilence(id: string, detectionId: string, rangeIndexes?: number[]): ProjectDetail {
+  applySilence(
+    id: string,
+    detectionId: string,
+    rangeIndexes?: number[],
+    label = `silencios: ${this.requireProject(id).silencePreset}`,
+  ): ProjectDetail {
     const project = this.requireProject(id);
     const detection = this.deps.silences.byId(detectionId);
     if (!detection || detection.projectId !== id) {
@@ -360,7 +365,7 @@ export class ProjectService {
       this.deps.silences.markApplied(detectionId);
       this.deps.projects.touch(id);
       this.refreshOrphanFlagsForProject(id);
-      this.snapshot(id, `silencios: ${project.silencePreset}`);
+      this.snapshot(id, label);
     })();
 
     this.deps.logger.info({ projectId: id, cuts: cuts.length }, 'cortes de silencio aplicados');
@@ -438,7 +443,7 @@ export class ProjectService {
    */
   removeFillers(
     id: string,
-    input: { wordIndexes?: number[] },
+    input: { wordIndexes?: number[]; label?: string },
   ): { project: ProjectDetail; created: number; skipped: number } {
     const project = this.requireProject(id);
     const duration = this.durationOf(id);
@@ -506,7 +511,7 @@ export class ProjectService {
         );
         this.deps.projects.touch(id);
         this.refreshOrphanFlagsForProject(id);
-        this.snapshot(id, `muletillas: ${ranges.length}`);
+        this.snapshot(id, input.label ?? `muletillas: ${ranges.length}`);
       })();
     } else if (!skipped) {
       throw new HttpError(400, 'No hay muletillas que cortar en esta transcripción.');

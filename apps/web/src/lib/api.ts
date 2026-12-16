@@ -1,6 +1,7 @@
 import {
   AIProviderListSchema,
   AIProviderSchema,
+  AutoEditStateSchema,
   CreateExportResponseSchema,
   CreateRecordingResponseSchema,
   ExportListSchema,
@@ -17,17 +18,22 @@ import {
   ProjectDetailSchema,
   ProviderModelsSchema,
   ProviderTestResultSchema,
+  RunAutoEditResponseSchema,
   ScriptListSchema,
   ScriptSchema,
   SubtitleStyleRecordSchema,
   SuggestionAppliedResponseSchema,
   SuggestionListSchema,
   SuggestionSchema,
+  WatchImportListSchema,
+  WatchStateSchema,
   TranscriptSchema,
   VideoListSchema,
   VideoSchema,
   type AIProvider,
+  type AdvancedOutputSettings,
   type AudioSettings,
+  type AutoEditConfig,
   type CreateOverlayBody,
   type CreateProviderBody,
   type CreateSuggestionBody,
@@ -55,6 +61,9 @@ import {
   type UpdateOverlayBody,
   type UpdateProviderBody,
   type Video,
+  type WatchImport,
+  type WatchSettings,
+  type WatchState,
 } from '@videostudio/shared';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -391,6 +400,7 @@ export async function updateOutputSettings(
     subtitlesEnabled?: boolean;
     subtitleStyle?: SubtitleStyle;
     audio?: AudioSettings;
+    advanced?: AdvancedOutputSettings;
   },
 ): Promise<OutputSettings> {
   return OutputSettingsSchema.parse(
@@ -807,4 +817,48 @@ export async function deleteSuggestion(projectId: string, suggestionId: string):
     `/projects/${encodeURIComponent(projectId)}/suggestions/${encodeURIComponent(suggestionId)}`,
     { method: 'DELETE' },
   );
+}
+
+// --- Automatizaciones y composición avanzada (F7) ----------------------------
+
+export async function getAutomationConfig(projectId: string): Promise<AutoEditConfig> {
+  return AutoEditStateSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/automation`),
+  ).config;
+}
+
+export async function updateAutomationConfig(
+  projectId: string,
+  config: AutoEditConfig,
+): Promise<AutoEditConfig> {
+  return AutoEditStateSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/automation`, {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    }),
+  ).config;
+}
+
+export async function runAutoEdit(projectId: string): Promise<{ jobId: string }> {
+  return RunAutoEditResponseSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/automation/run`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  );
+}
+
+export async function getWatchState(): Promise<WatchState> {
+  return WatchStateSchema.parse(await request('/watch'));
+}
+
+export async function updateWatchSettings(settings: WatchSettings): Promise<WatchState> {
+  return WatchStateSchema.parse(
+    await request('/watch', { method: 'PUT', body: JSON.stringify(settings) }),
+  );
+}
+
+export async function getWatchImports(): Promise<WatchImport[]> {
+  const body = WatchImportListSchema.parse(await request('/watch/imports'));
+  return body.data;
 }

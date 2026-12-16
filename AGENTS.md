@@ -114,7 +114,7 @@ sin anotarlo en `docs/skills.md`.
 | F4b | media + overlays | ✅ entregada |
 | F5 | grabación + teleprompter | ✅ entregada |
 | F6 | proveedores de IA | ✅ entregada |
-| F7 | Remotion avanzado y automatizaciones | pendiente |
+| F7 | Remotion avanzado y automatizaciones | ✅ entregada |
 
 ## Reglas para agentes
 

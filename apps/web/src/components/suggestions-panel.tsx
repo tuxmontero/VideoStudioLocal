@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Check, Copy, Loader2, Sparkles, Trash2, X } from 'lucide-react';
 import {
+  DEFAULT_HOOK_CARD_SETTINGS,
   PROVIDER_TYPE_LABELS,
   SUGGESTION_TYPES,
   type AIProvider,
@@ -18,9 +19,11 @@ import {
   createSuggestion,
   deleteSuggestion,
   getAIProviders,
+  getOutputSettings,
   getSuggestions,
   getTranscript,
   rejectSuggestion,
+  updateOutputSettings,
 } from '@/lib/api';
 
 const TYPE_LABELS: Record<SuggestionType, string> = {
@@ -57,12 +60,14 @@ function SuggestionCard({
   onReject,
   onDelete,
   onCopy,
+  onUseHook,
 }: {
   suggestion: Suggestion;
   onApply: (indexes?: number[]) => void;
   onReject: () => void;
   onDelete: () => void;
   onCopy: (text: string) => void;
+  onUseHook: (text: string) => void;
 }) {
   const itemCount =
     suggestion.type === 'cuts'
@@ -197,9 +202,14 @@ function SuggestionCard({
         <div className="space-y-1.5">
           <ul className="list-disc space-y-1 pl-5">
             {suggestion.payload.hooks.map((hook, index) => (
-              <li key={index}>
-                <strong>{hook.text}</strong>{' '}
-                <span className="text-muted-foreground">({hook.style})</span>
+              <li key={index} className="flex flex-wrap items-center gap-2">
+                <span>
+                  <strong>{hook.text}</strong>{' '}
+                  <span className="text-muted-foreground">({hook.style})</span>
+                </span>
+                <Button size="sm" variant="outline" onClick={() => onUseHook(hook.text)}>
+                  Usar como tarjeta
+                </Button>
               </li>
             ))}
           </ul>
@@ -413,6 +423,22 @@ export function SuggestionsPanel({
   const hasTranscript = Boolean(transcript.data?.wordCount);
   const list = suggestions.data ?? [];
 
+  const useHookAsCard = async (text: string): Promise<void> => {
+    try {
+      const current = await getOutputSettings(projectId);
+      const saved = await updateOutputSettings(projectId, {
+        advanced: {
+          ...current.advanced,
+          hookCard: { ...DEFAULT_HOOK_CARD_SETTINGS, text },
+        },
+      });
+      queryClient.setQueryData(['output', projectId], saved);
+      onMessage('Gancho copiado a la tarjeta de gancho (Composición avanzada).');
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const copyText = async (text: string): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text);
@@ -598,6 +624,7 @@ export function SuggestionsPanel({
                   }
                 }}
                 onCopy={(text) => void copyText(text)}
+                onUseHook={(text) => void useHookAsCard(text)}
               />
             ))}
           </ul>

@@ -12,7 +12,7 @@ EDL en SQLite y se pueden deshacer.
 
 ## Estado
 
-Fases **F0**, **F1**, **F2**, **F3**, **F4**, **F4b**, **F5** y **F6** entregadas:
+Fases **F0**, **F1**, **F2**, **F3**, **F4**, **F4b**, **F5**, **F6** y **F7** entregadas:
 
 - **F0** — monorepo, Docker completo, diagnóstico de host/GPU, agentes y skills.
 - **F1** — detección real de encoders (NVENC/QSV/VAAPI/CPU) con histórico, planificador de
@@ -41,12 +41,15 @@ Fases **F0**, **F1**, **F2**, **F3**, **F4**, **F4b**, **F5** y **F6** entregada
   alcance de red 🟢/🟡/🔴 con confirmación obligatoria para Internet, y sugerencias
   aprobables (cortes, clips, gancho, traducción y overlays) con salida estructurada y
   fallback zod.
+- **F7** — composición avanzada (marca de agua, barra de progreso, tarjeta de gancho,
+  transición fade y subtítulos pop/bounce/karaoke), autoedición en un clic (`auto_edit`
+  versionado + export) y carpeta vigilada `watch/` (`#/automations`).
 
 Hardware validado en este equipo: RTX 500 Ada con NVENC (H.264/H.265 + decodificación CUDA),
 VAAPI en la iGPU Intel y CPU. QSV no arranca con esta combinación driver/kernel y el
 planificador cae a VAAPI; es esperado.
 
-La fase F7 está descrita en `AGENTS.md`.
+Todas las fases del roadmap están entregadas; ver `AGENTS.md`.
 
 ## Requisitos del host
 

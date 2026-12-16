@@ -6,7 +6,9 @@ import type { Logger } from 'pino';
 import { z } from 'zod';
 import {
   AnnotationConfigSchema,
+  DEFAULT_ADVANCED_OUTPUT_SETTINGS,
   EXPORT_FORMATS,
+  AdvancedOutputSettingsSchema,
   AudioSettingsSchema,
   MediaOverlayConfigSchema,
   SubtitleStyleSchema,
@@ -56,6 +58,8 @@ const ExportParamsSchema = z.object({
   audio: AudioSettingsSchema,
   words: z.array(TranscriptWordSchema),
   transcriptId: z.string().nullable(),
+  advanced: AdvancedOutputSettingsSchema.default(DEFAULT_ADVANCED_OUTPUT_SETTINGS),
+  watermarkMediaPath: z.string().nullable().default(null),
   overlays: z.array(
     z.object({
       id: z.string().min(1),
@@ -111,6 +115,13 @@ export class ExportsService {
 
     const settings = outputs.get(projectId);
     outputs.validateMusic(projectId, settings.audio);
+    outputs.validateWatermark(settings.advanced);
+    const watermarkAsset = settings.advanced.watermark
+      ? media.byId(settings.advanced.watermark.mediaId)
+      : null;
+    if (settings.advanced.watermark && !watermarkAsset) {
+      throw new HttpError(422, 'La imagen de la marca de agua ya no existe.');
+    }
 
     const header = transcripts.byVideo(video.id);
     const words = header ? transcripts.words(video.id) : [];
@@ -202,6 +213,8 @@ export class ExportsService {
       audio: settings.audio,
       words: settings.subtitlesEnabled ? words : [],
       transcriptId: header?.id ?? null,
+      advanced: settings.advanced,
+      watermarkMediaPath: watermarkAsset?.path ?? null,
       overlays: exportOverlays,
       createdAt: Date.now(),
     };
@@ -342,6 +355,8 @@ export function createExportHandler(deps: ExportHandlerDeps): JobHandler {
         muted: true,
         overlays: params.overlays,
         mediaBaseUrl: `http://127.0.0.1:${config.PORT}`,
+        advanced: params.advanced,
+        watermarkMediaPath: params.watermarkMediaPath,
       });
       if (props.durationInFrames <= 0) throw new Error('No hay fotogramas que renderizar.');
 
@@ -389,6 +404,7 @@ export function createExportHandler(deps: ExportHandlerDeps): JobHandler {
             : null,
           normalize: params.audio.normalize,
           measurement: null,
+          transition: params.advanced.transition,
         };
 
         progress(64, 'audio');

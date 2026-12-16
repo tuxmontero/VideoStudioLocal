@@ -40,6 +40,8 @@ interface MediaServiceDeps {
   ffmpeg: FfmpegRunner;
   probe: MediaProbeFn;
   logger: Logger;
+  /** Proyectos que usan el medio como marca de agua (F7). */
+  watermarkUsers?: (mediaId: string) => number;
 }
 
 export interface MediaIngestInput {
@@ -195,6 +197,13 @@ export class MediaService {
       throw new HttpError(
         409,
         `El medio está usado en ${uses} overlay${uses === 1 ? '' : 's'}; quítalos antes de borrarlo.`,
+      );
+    }
+    const watermarkUses = this.deps.watermarkUsers?.(id) ?? 0;
+    if (watermarkUses > 0) {
+      throw new HttpError(
+        409,
+        `El medio es la marca de agua de ${watermarkUses} proyecto${watermarkUses === 1 ? '' : 's'}; quítala antes de borrarlo.`,
       );
     }
     const dirRelative = `media/library/${id}`;

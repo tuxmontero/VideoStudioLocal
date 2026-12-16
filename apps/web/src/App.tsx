@@ -4,6 +4,7 @@ import { dataProvider } from '@/lib/dataProvider';
 import { useHashRoute } from '@/lib/router';
 import { Layout } from '@/components/layout';
 import AI from '@/pages/ai';
+import Automations from '@/pages/automations';
 import Dashboard from '@/pages/dashboard';
 import Hardware from '@/pages/hardware';
 import Media from '@/pages/media';
@@ -32,6 +33,8 @@ function Router() {
         <Hardware />
       ) : path === '/ai' ? (
         <AI />
+      ) : path === '/automations' ? (
+        <Automations />
       ) : path === '/media' ? (
         <Media />
       ) : path === '/record' ? (

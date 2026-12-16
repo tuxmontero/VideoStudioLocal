@@ -21,6 +21,8 @@ export interface AudioGraphOptions {
   normalize: boolean;
   measurement?: LoudnormMeasurement | null;
   printJson?: boolean;
+  /** Transición visual fade: aplica afade in/out a cada tramo de voz. */
+  transition?: { type: 'none' | 'fade'; durationMs: number };
 }
 
 export interface AudioGraph {
@@ -57,9 +59,15 @@ export function buildAudioGraph(options: AudioGraphOptions): AudioGraph {
   if (hasVoice) {
     const labels: string[] = [];
     options.segments.forEach((segment, index) => {
-      parts.push(
-        `[0:a]atrim=start=${seconds(segment.sourceInMs)}:end=${seconds(segment.sourceOutMs)},asetpts=PTS-STARTPTS[a${index}]`,
-      );
+      let chain = `[0:a]atrim=start=${seconds(segment.sourceInMs)}:end=${seconds(segment.sourceOutMs)},asetpts=PTS-STARTPTS`;
+      if (options.transition?.type === 'fade') {
+        const segDuration = Math.max(0, (segment.sourceOutMs - segment.sourceInMs) / 1000);
+        const fade = Math.min(options.transition.durationMs / 1000, segDuration / 2);
+        if (fade >= 0.01) {
+          chain += `,afade=t=in:st=0:d=${fade.toFixed(3)},afade=t=out:st=${(segDuration - fade).toFixed(3)}:d=${fade.toFixed(3)}`;
+        }
+      }
+      parts.push(`${chain}[a${index}]`);
       labels.push(`[a${index}]`);
     });
     const chain = ['aformat=sample_rates=48000:channel_layouts=stereo'];

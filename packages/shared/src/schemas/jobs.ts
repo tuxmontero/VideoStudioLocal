@@ -14,7 +14,13 @@ export const JOB_STATUSES = [
 export const JobStatusSchema = z.enum(JOB_STATUSES);
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
-export const JOB_TYPES = ['prepare_video', 'detect_silence', 'transcribe', 'export_video'] as const;
+export const JOB_TYPES = [
+  'prepare_video',
+  'detect_silence',
+  'transcribe',
+  'export_video',
+  'auto_edit',
+] as const;
 export const JobTypeSchema = z.enum(JOB_TYPES);
 export type JobType = (typeof JOB_TYPES)[number];
 

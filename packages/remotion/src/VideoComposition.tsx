@@ -1,12 +1,14 @@
 import type { CSSProperties, FC } from 'react';
 import type { ExportProps } from '@videostudio/shared';
-import { AbsoluteFill, OffthreadVideo, Sequence, useCurrentFrame } from 'remotion';
+import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion';
+import { BrandingLayer } from './BrandingLayer.js';
 import { CaptionOverlay } from './CaptionOverlay.js';
 import { activeSplitLayout, OverlayLayer } from './OverlayLayer.js';
+import { SegmentPlayer } from './SegmentPlayer.js';
 
 export type VideoCompositionProps = ExportProps;
 
-/** Composición vertical 1080x1920: EDL + overlays/anotaciones + subtítulos. */
+/** Composición vertical 1080x1920: EDL + overlays + branding + subtítulos. */
 export const VideoComposition: FC<VideoCompositionProps> = (props) => {
   const frame = useCurrentFrame();
   const split = activeSplitLayout(props.overlays, frame);
@@ -30,17 +32,16 @@ export const VideoComposition: FC<VideoCompositionProps> = (props) => {
             from={segment.fromFrame}
             durationInFrames={segment.durationInFrames}
           >
-            <OffthreadVideo
-              src={segment.src}
-              startFrom={segment.sourceStartFrame}
-              endAt={segment.sourceStartFrame + segment.durationInFrames}
+            <SegmentPlayer
+              segment={segment}
               muted={props.muted}
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              transition={props.advanced.transition}
             />
           </Sequence>
         ))}
       </div>
       <OverlayLayer overlays={props.overlays} />
+      <BrandingLayer advanced={props.advanced} />
       {props.subtitlesEnabled ? (
         <CaptionOverlay captions={props.captions} style={props.style} />
       ) : null}

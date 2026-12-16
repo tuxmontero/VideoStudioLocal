@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AudioSettingsSchema } from '../audio/settings.js';
+import { AdvancedOutputSettingsSchema, DEFAULT_ADVANCED_OUTPUT_SETTINGS } from './advanced-output.js';
 import { SubtitleStyleSchema } from './subtitles.js';
 import { ProjectDetailSchema } from './projects.js';
 
@@ -11,6 +12,7 @@ export const OutputSettingsSchema = z
     subtitlesEnabled: z.boolean(),
     subtitleStyle: SubtitleStyleSchema,
     audio: AudioSettingsSchema,
+    advanced: AdvancedOutputSettingsSchema.default(DEFAULT_ADVANCED_OUTPUT_SETTINGS),
   })
   .strict();
 export type OutputSettings = z.infer<typeof OutputSettingsSchema>;
@@ -20,13 +22,15 @@ export const UpdateOutputBodySchema = z
     subtitlesEnabled: z.boolean().optional(),
     subtitleStyle: SubtitleStyleSchema.optional(),
     audio: AudioSettingsSchema.optional(),
+    advanced: AdvancedOutputSettingsSchema.optional(),
   })
   .strict()
   .refine(
     (body) =>
       body.subtitlesEnabled !== undefined ||
       body.subtitleStyle !== undefined ||
-      body.audio !== undefined,
+      body.audio !== undefined ||
+      body.advanced !== undefined,
     { message: 'Indica al menos un ajuste a cambiar.' },
   );
 
