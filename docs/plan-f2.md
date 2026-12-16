@@ -258,5 +258,6 @@ Decisiones que se mantuvieron: un proyecto por vídeo, historial lineal (restaur
 versión) y detección que solo propone. El padding se aplica al crear el corte; el detector
 trabaja con `-loglevel info` y ganancia solo en el análisis.
 
-Pendiente conocido: la duración de salida aún no se renderiza (F4); con NVENC real no se
-ha podido probar por falta del NVIDIA Container Toolkit en el host.
+Pendiente conocido: la duración de salida aún no se renderiza (F4). Tras instalar el
+NVIDIA Container Toolkit se validó la pila completa con GPU: `make up`, sondeo 8/10 con
+NVENC, proxy por VAAPI y el mismo flujo de proyecto, detección y aplicación (8 406 ms).

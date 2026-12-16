@@ -264,6 +264,17 @@ Fallos encontrados y corregidos durante la verificación:
 2. **Tipos de `error` en el manejador de Fastify.** Los errores de multipart llegan como
    `unknown`; se normalizan a `{ statusCode, message }` antes de responder.
 
-Pendiente de validar cuando el host tenga el **NVIDIA Container Toolkit**: `make up`
-completo, `make check-gpu` con NVENC y el carril `nvenc` en los exports (F4). Mientras
-tanto el planificador cae a VAAPI y el panel muestra la GPU como «Desconocida».
+Validación posterior con el **NVIDIA Container Toolkit** instalado (nvidia-ctk 1.20.3,
+driver 595.112.07):
+
+| Comprobación | Resultado |
+|---|---|
+| `docker run --rm --gpus all … nvidia-smi -L` | RTX 500 Ada visible |
+| `make host-check` | todo crítico en verde (único aviso: el usuario no está en el grupo `render`) |
+| `make check-gpu` | **8/10**: `h264_nvenc`, `hevc_nvenc`, `cuda` y `cuvid` OK; QSV sigue roto; VAAPI OK |
+| `make up` | app y whisper arrancan; `/api/health` con BD, FFmpeg, datos y whisper en `ok` |
+| Encode NVENC real | 20 s 1080×1920 → 2,0 s (600 frames), h264 + aac, faststart |
+| `prepare_video` con GPU | proxy 720×1280 por carril `vaapi`; original intacto |
+
+El carril `nvenc` queda listo para los exports (F4), que es donde el planificador lo
+prefiere.

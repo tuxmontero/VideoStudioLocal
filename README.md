@@ -22,6 +22,10 @@ Fases **F0**, **F1** y **F2** entregadas:
   con presets que solo propone, historial de versiones restaurable, y pausa/reanudación de
   trabajos con `SIGSTOP`/`SIGCONT`.
 
+Hardware validado en este equipo: RTX 500 Ada con NVENC (H.264/H.265 + decodificación CUDA),
+VAAPI en la iGPU Intel y CPU. QSV no arranca con esta combinación driver/kernel y el
+planificador cae a VAAPI; es esperado.
+
 Las fases F3–F7 están descritas en `AGENTS.md`.
 
 ## Requisitos del host
