@@ -9,7 +9,7 @@ description: Cola de trabajos en SQLite, progreso real con -progress pipe:1, pau
 
 `queued → running → (paused) → completed | failed | cancelled | interrupted`
 
-Al arrancar el servidor, cualquier `running` pasa a `interrupted` (la opción de reintentar la decide la persona usuaria).
+Al arrancar el servidor, cualquier `running` **y cualquier `paused`** pasa a `interrupted`: el proceso ya no existe, así que no hay nada que reanudar. La opción de reintentar la decide la persona usuaria.
 
 ## Progreso real
 
@@ -28,12 +28,13 @@ Lee de stdout pares `clave=valor`; `out_time_us` (o `out_time_ms`) dividido por 
 - Cada FFmpeg se lanza con `detached: true`, en su propio grupo de procesos.
 - Pausa: `SIGSTOP` al grupo (`process.kill(-pid, 'SIGSTOP')`).
 - Reanudar: `SIGCONT`.
-- Cancelar: `SIGTERM` al grupo; si a los 5 s sigue vivo, `SIGKILL`; después limpieza de temporales.
+- Cancelar: si estaba pausado, **primero `SIGCONT`** (un proceso detenido no atiende `SIGTERM`), luego `SIGTERM` al grupo; si a los 3 s sigue vivo, `SIGKILL`; después limpieza de temporales.
+- Pausar un job `queued` no toca ningún proceso: se salta el despacho y al reanudar vuelve a `queued`.
 - `init: true` en compose evita zombis y propaga señales correctamente.
 
 ## Carriles
 
-- Un job pausado sigue ocupando su sesión de encoder y VRAM: el planificador lo cuenta como ocupado.
+- Un job pausado que ya tenía proceso sigue ocupando su carril, su sesión de encoder y su VRAM: el planificador lo cuenta como ocupado hasta que termine o se cancele.
 - Si un job pausado supera X minutos, la UI avisa.
 - Si NVENC falla con `OpenEncodeSessionEx failed`, el job se reintenta en el siguiente carril libre (QSV/CPU).
 

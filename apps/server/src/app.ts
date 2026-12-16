@@ -12,13 +12,18 @@ import { loadConfig } from './config.js';
 import { createLogger } from './logging.js';
 import { openDatabase, type Db } from './db/client.js';
 import { defaultMigrationsDir, runMigrations } from './db/migrate.js';
+import { createCutsRepo } from './db/edl-cuts.js';
 import { createHardwareRepo } from './db/hardware.js';
 import { createJobsRepo } from './db/jobs.js';
+import { createProjectsRepo } from './db/projects.js';
+import { createSilencesRepo } from './db/silences.js';
+import { createVersionsRepo } from './db/versions.js';
 import { createVideosRepo } from './db/videos.js';
 import { createFfprobe } from './media/ffprobe.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerHardwareRoutes } from './routes/hardware.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerProjectRoutes } from './routes/projects.js';
 import { registerVideoRoutes } from './routes/videos.js';
 import { planEncoder } from './services/encoder-plan.js';
 import { FfmpegRunner } from './services/ffmpeg-runner.js';
@@ -26,12 +31,15 @@ import { HardwareService } from './services/hardware.js';
 import { JobRunner } from './services/jobs.js';
 import { LaneScheduler } from './services/lane-scheduler.js';
 import { createPrepareVideoHandler } from './services/prepare-video.js';
+import { ProjectService } from './services/projects.js';
+import { createDetectSilenceHandler } from './services/silence.js';
 import { VideoService } from './services/videos.js';
 import { EventHub } from './ws/hub.js';
 
 export interface AppServices {
   hardware: HardwareService;
   videos: VideoService;
+  projects: ProjectService;
   jobs: JobRunner;
   jobsRepo: ReturnType<typeof createJobsRepo>;
   videosRepo: ReturnType<typeof createVideosRepo>;
@@ -70,6 +78,10 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const hardwareRepo = createHardwareRepo(db);
   const videosRepo = createVideosRepo(db);
   const jobsRepo = createJobsRepo(db);
+  const projectsRepo = createProjectsRepo(db);
+  const cutsRepo = createCutsRepo(db);
+  const versionsRepo = createVersionsRepo(db);
+  const silencesRepo = createSilencesRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -88,6 +100,24 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     runner: ffmpeg,
     logger,
   });
+  const projects = new ProjectService({
+    db,
+    projects: projectsRepo,
+    cuts: cutsRepo,
+    versions: versionsRepo,
+    silences: silencesRepo,
+    videos: videosRepo,
+    logger,
+  });
+  const detectSilence = createDetectSilenceHandler({
+    config,
+    projects: projectsRepo,
+    videos: videosRepo,
+    silences: silencesRepo,
+    jobsRepo,
+    runner: ffmpeg,
+    logger,
+  });
 
   const proxyRequest = {
     kind: 'proxy' as const,
@@ -102,9 +132,12 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     repo: jobsRepo,
     hub,
     logger,
-    handlers: { prepare_video: prepareVideo },
-    planStart: () =>
-      planEncoder(proxyRequest, hardware.capabilities(), hardware.lanes(), scheduler.snapshot()),
+    handlers: { prepare_video: prepareVideo, detect_silence: detectSilence },
+    // La detección solo decodifica audio: no reserva carril de encoder.
+    planStart: (job) =>
+      job.type === 'detect_silence'
+        ? { ok: true, decision: null }
+        : planEncoder(proxyRequest, hardware.capabilities(), hardware.lanes(), scheduler.snapshot()),
     tryAcquire: (lane) => scheduler.tryAcquire(lane),
     maxConcurrent: () =>
       Math.max(
@@ -116,7 +149,14 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
       ),
   });
 
-  const services: AppServices = { hardware, videos, jobs, jobsRepo, videosRepo };
+  const services: AppServices = {
+    hardware,
+    videos,
+    projects,
+    jobs,
+    jobsRepo,
+    videosRepo,
+  };
 
   await app.register(fastifyWebsocket);
 
@@ -160,6 +200,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   registerHealthRoute(app, { config, db, startedAt });
   registerHardwareRoutes(app, { hardware, logger });
   registerVideoRoutes(app, { config, videos, jobsRepo, jobs });
+  registerProjectRoutes(app, { projects, jobsRepo, jobs });
   registerJobRoutes(app, { jobsRepo, jobs });
 
   // --- WebSocket: progreso de jobs y eventos en vivo -------------------------

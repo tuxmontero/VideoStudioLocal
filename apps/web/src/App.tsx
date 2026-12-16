@@ -5,6 +5,8 @@ import { useHashRoute } from '@/lib/router';
 import { Layout } from '@/components/layout';
 import Dashboard from '@/pages/dashboard';
 import Hardware from '@/pages/hardware';
+import ProjectEditor from '@/pages/project-editor';
+import Projects from '@/pages/projects';
 import Videos from '@/pages/videos';
 
 const queryClient = new QueryClient({
@@ -15,9 +17,21 @@ const queryClient = new QueryClient({
 
 function Router() {
   const { path } = useHashRoute();
+  const editor = /^\/projects\/([^/]+)$/.exec(path);
+
   return (
     <Layout path={path}>
-      {path === '/hardware' ? <Hardware /> : path === '/videos' ? <Videos /> : <Dashboard />}
+      {editor ? (
+        <ProjectEditor key={editor[1]} projectId={editor[1] ?? ''} />
+      ) : path === '/projects' ? (
+        <Projects />
+      ) : path === '/hardware' ? (
+        <Hardware />
+      ) : path === '/videos' ? (
+        <Videos />
+      ) : (
+        <Dashboard />
+      )}
     </Layout>
   );
 }

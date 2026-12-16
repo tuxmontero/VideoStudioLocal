@@ -3,6 +3,8 @@ import { z } from 'zod';
 export const JOB_STATUSES = [
   'queued',
   'running',
+  /** Congelado con SIGSTOP; conserva el proceso y el progreso. */
+  'paused',
   'done',
   'error',
   'cancelled',
@@ -12,7 +14,7 @@ export const JOB_STATUSES = [
 export const JobStatusSchema = z.enum(JOB_STATUSES);
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
-export const JOB_TYPES = ['prepare_video'] as const;
+export const JOB_TYPES = ['prepare_video', 'detect_silence'] as const;
 export const JobTypeSchema = z.enum(JOB_TYPES);
 export type JobType = (typeof JOB_TYPES)[number];
 
@@ -29,8 +31,16 @@ export const JobSchema = z.object({
   createdAt: z.number().int(),
   startedAt: z.number().int().nullable(),
   finishedAt: z.number().int().nullable(),
+  /** Última vez que se pausó (para auditar cuánto estuvo parado). */
+  pausedAt: z.number().int().nullable(),
 });
 export type Job = z.infer<typeof JobSchema>;
+
+/** Respuesta común al encolar un trabajo. */
+export const JobAcceptedSchema = z.object({
+  jobId: z.string().min(1),
+  status: z.literal('queued'),
+});
 
 export const JobListSchema = z.object({
   data: z.array(JobSchema),

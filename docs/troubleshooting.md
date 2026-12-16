@@ -75,8 +75,32 @@ dentro del contenedor: `docker compose exec app ls -l /dev/dri`.
 
 ## Un job queda `interrupted` al reiniciar
 
-Es el comportamiento esperado: la cola no reanuda trabajo a medias. Vuelve a lanzar
-`prepare` sobre el vídeo (los derivados son regenerables) o envía el job de nuevo.
+Es el comportamiento esperado: la cola no reanuda trabajo a medias, ni `running` ni
+`paused` (el proceso ya no existe). Vuelve a lanzar `prepare` sobre el vídeo (los
+derivados son regenerables) o envía el job de nuevo.
+
+## Detectar silencios devuelve cero rangos
+
+1. `silencedetect` necesita `-loglevel info`; con `error` no imprime nada. Comprueba que
+   el job pasa `logLevel: 'info'` al `FfmpegRunner`.
+2. Si la grabación es muy baja (`volumedetect` < −45 dB) el job sube la ganancia **solo en
+   el análisis** y lo deja en `params.gainDb`. Si el sonido de fondo supera el umbral del
+   preset, prueba `soft`.
+3. El preset agresivo (−30 dB, 0,3 s) recorta pausas que el normal ignora; si sigue sin
+   detectar, revisa que el audio exista: `ffprobe -show_streams` debe listar un stream de
+   tipo `audio`.
+
+## Un job pausado bloquea el carril
+
+Es intencionado: `SIGSTOP` congela FFmpeg sin perder el trabajo y el carril sigue
+ocupado. Reanuda o cancela el job para liberarlo; cancelar un job pausado hace
+`SIGCONT` antes de `SIGTERM` para que el proceso atienda la señal.
+
+## Restaurar una versión no “deshace” el historial
+
+El historial es inmutable: restaurar **añade** una versión nueva con el snapshot elegido.
+Si quieres volver al estado más reciente, restaura esa versión; las anteriores siguen ahí
+para auditar.
 
 ## El usuario no puede escribir en `~/VideoStudio`
 

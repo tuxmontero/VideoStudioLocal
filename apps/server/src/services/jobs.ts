@@ -4,30 +4,56 @@ import type { JobsRepo } from '../db/jobs.js';
 import { HttpError } from '../http-error.js';
 import type { EventHub } from '../ws/hub.js';
 import type { PlanDecision } from './encoder-plan.js';
+import type { ProcessControls } from './ffmpeg-runner.js';
 
 export interface JobContext {
   job: Job;
   signal: AbortSignal;
   /** 0-100, ya troceado por etapas. */
   progress: (percent: number, stage: string) => void;
-  /** Carril reservado por el runner para la etapa principal. */
-  decision: PlanDecision;
+  /** `null` en trabajos que no codifican vídeo (por ejemplo `detect_silence`). */
+  decision: PlanDecision | null;
   /** Libera el carril reservado; idempotente. */
   releaseLane: () => void;
+  /**
+   * El handler entrega aquí el proceso en curso. Si el job se pausó entre
+   * etapas, el proceso se congela en cuanto nace.
+   */
+  registerProcess: (controls: ProcessControls | null) => void;
 }
 
 export type JobHandler = (context: JobContext) => Promise<void>;
+
+/** Exige carril: solo para handlers que codifican vídeo. */
+export function requireLane(context: JobContext): PlanDecision {
+  if (!context.decision) {
+    throw new Error('Este trabajo necesita un carril de encoder y no lo tiene.');
+  }
+  return context.decision;
+}
 
 interface JobRunnerDeps {
   repo: JobsRepo;
   hub: EventHub;
   logger: Logger;
   handlers: Partial<Record<JobType, JobHandler>>;
-  /** Decide si el job puede arrancar ahora (y con qué carril). */
-  planStart: (job: Job) => { ok: true; decision: PlanDecision } | { ok: false; reason: string; detail: string };
+  /** Decide si el job puede arrancar ahora (y con qué carril, si necesita). */
+  planStart: (
+    job: Job,
+  ) => { ok: true; decision: PlanDecision | null } | { ok: false; reason: string; detail: string };
   tryAcquire: (lane: EncoderLane) => (() => void) | null;
   maxConcurrent: () => number;
 }
+
+interface RunningEntry {
+  controller: AbortController;
+  release: () => void;
+  paused: boolean;
+  controls: ProcessControls | null;
+}
+
+type PauseOutcome = { status: 'paused' };
+type ResumeOutcome = { status: 'running' | 'queued' };
 
 const TICK_MS = 2000;
 const PROGRESS_THROTTLE_MS = 400;
@@ -35,12 +61,10 @@ const PROGRESS_THROTTLE_MS = 400;
 /**
  * Cola de trabajos en SQLite. Un solo proceso Node reparte los jobs: el estado
  * vive en la base (sobrevive a reinicios) y el progreso real se emite por WS.
+ * Pausar no cancela: congela el proceso (`SIGSTOP`) y conserva el trabajo hecho.
  */
 export class JobRunner {
-  private readonly running = new Map<
-    string,
-    { controller: AbortController; release: () => void }
-  >();
+  private readonly running = new Map<string, RunningEntry>();
   private readonly lastProgress = new Map<string, { at: number; value: number }>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
@@ -71,18 +95,78 @@ export class JobRunner {
   cancel(id: string): { status: 'cancelling' | 'cancelled' } {
     const active = this.running.get(id);
     if (active) {
+      // Si estaba pausado, FfmpegRunner hace SIGCONT antes de SIGTERM.
       active.controller.abort();
       return { status: 'cancelling' };
     }
 
     const job = this.deps.repo.byId(id);
     if (!job) throw new HttpError(404, 'Job no encontrado.');
-    if (job.status === 'queued') {
+    if (job.status === 'queued' || job.status === 'paused') {
       this.deps.repo.finish(id, 'cancelled');
       this.broadcastFinished(id);
       return { status: 'cancelled' };
     }
     throw new HttpError(409, `No se puede cancelar un job en estado ${job.status}.`);
+  }
+
+  /** running|queued → paused. */
+  pause(id: string): PauseOutcome {
+    const entry = this.running.get(id);
+    if (entry) {
+      if (entry.paused) return { status: 'paused' };
+      if (!this.deps.repo.pause(id)) {
+        throw new HttpError(409, `No se puede pausar un job en estado ${this.statusOf(id)}.`);
+      }
+      entry.paused = true;
+      entry.controls?.pause();
+      this.deps.logger.info({ jobId: id }, 'job pausado');
+      this.broadcastState(id, 'job.paused', 'paused');
+      return { status: 'paused' };
+    }
+
+    const job = this.deps.repo.byId(id);
+    if (!job) throw new HttpError(404, 'Job no encontrado.');
+    if (job.status !== 'queued') {
+      throw new HttpError(409, `No se puede pausar un job en estado ${job.status}.`);
+    }
+    if (!this.deps.repo.pause(id)) {
+      throw new HttpError(409, 'No se pudo pausar el job.');
+    }
+    this.broadcastState(id, 'job.paused', 'paused');
+    return { status: 'paused' };
+  }
+
+  /** paused → running (tenía proceso) | queued (esperaba turno). */
+  resume(id: string): ResumeOutcome {
+    const job = this.deps.repo.byId(id);
+    if (!job) throw new HttpError(404, 'Job no encontrado.');
+    if (job.status !== 'paused') {
+      throw new HttpError(409, `No se puede reanudar un job en estado ${job.status}.`);
+    }
+
+    const entry = this.running.get(id);
+    if (entry) {
+      entry.paused = false;
+      entry.controls?.resume();
+      this.deps.repo.resume(id, 'running');
+      this.deps.logger.info({ jobId: id }, 'job reanudado');
+      this.broadcastState(id, 'job.resumed', 'running');
+      return { status: 'running' };
+    }
+
+    this.deps.repo.resume(id, 'queued');
+    this.broadcastState(id, 'job.resumed', 'queued');
+    this.kick();
+    return { status: 'queued' };
+  }
+
+  private statusOf(id: string): string {
+    return this.deps.repo.byId(id)?.status ?? 'desconocido';
+  }
+
+  private broadcastState(id: string, type: string, status: string): void {
+    this.deps.hub.broadcast({ topic: 'jobs', type, payload: { jobId: id, status } });
   }
 
   private kick(): void {
@@ -110,8 +194,12 @@ export class JobRunner {
         continue;
       }
 
-      const release = this.deps.tryAcquire(plan.decision.lane);
-      if (!release) continue;
+      let release = (): void => undefined;
+      if (plan.decision) {
+        const acquired = this.deps.tryAcquire(plan.decision.lane);
+        if (!acquired) continue;
+        release = acquired;
+      }
 
       this.startJob(job, plan.decision, release, handler);
     }
@@ -121,7 +209,7 @@ export class JobRunner {
 
   private startJob(
     job: Job,
-    decision: PlanDecision,
+    decision: PlanDecision | null,
     release: () => void,
     handler: JobHandler,
   ): void {
@@ -133,13 +221,20 @@ export class JobRunner {
     };
 
     const controller = new AbortController();
-    this.running.set(job.id, { controller, release: releaseOnce });
-    this.deps.repo.markRunning(job.id, decision.lane);
-    this.deps.logger.info({ jobId: job.id, lane: decision.lane }, 'job iniciado');
+    const entry: RunningEntry = {
+      controller,
+      release: releaseOnce,
+      paused: false,
+      controls: null,
+    };
+    this.running.set(job.id, entry);
+
+    this.deps.repo.markRunning(job.id, decision?.lane ?? null);
+    this.deps.logger.info({ jobId: job.id, lane: decision?.lane ?? null }, 'job iniciado');
     this.deps.hub.broadcast({
       topic: 'jobs',
       type: 'job.started',
-      payload: { jobId: job.id, lane: decision.lane, reason: decision.reason },
+      payload: { jobId: job.id, lane: decision?.lane ?? null, reason: decision?.reason ?? null },
     });
 
     const progress = (percent: number, stage: string): void => {
@@ -158,11 +253,24 @@ export class JobRunner {
       this.deps.hub.broadcast({
         topic: 'jobs',
         type: 'job.progress',
-        payload: { jobId: job.id, progress: percent, stage, lane: decision.lane },
+        payload: { jobId: job.id, progress: percent, stage, lane: decision?.lane ?? null },
       });
     };
 
-    void handler({ job, signal: controller.signal, progress, decision, releaseLane: releaseOnce })
+    const registerProcess = (controls: ProcessControls | null): void => {
+      entry.controls = controls;
+      // Pausa pedida entre etapas: se congela en cuanto el proceso existe.
+      if (entry.paused) controls?.pause();
+    };
+
+    void handler({
+      job,
+      signal: controller.signal,
+      progress,
+      decision,
+      releaseLane: releaseOnce,
+      registerProcess,
+    })
       .then(() => this.settle(job.id, 'done'))
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -170,7 +278,11 @@ export class JobRunner {
       });
   }
 
-  private settle(id: string, status: 'done' | 'error' | 'cancelled', error: string | null = null): void {
+  private settle(
+    id: string,
+    status: 'done' | 'error' | 'cancelled',
+    error: string | null = null,
+  ): void {
     const entry = this.running.get(id);
     this.running.delete(id);
     this.lastProgress.delete(id);

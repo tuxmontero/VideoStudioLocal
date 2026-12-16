@@ -1,11 +1,18 @@
 import {
   HardwareStateSchema,
+  JobListSchema,
+  JobSchema,
+  ProjectDetailSchema,
   VideoListSchema,
   VideoSchema,
-  JobListSchema,
   type HardwareState,
   type Job,
   type LaneConfig,
+  type ProjectDetail,
+  type ProjectSummary,
+  type ProjectVersion,
+  type SilenceDetection,
+  type SilencePreset,
   type Video,
 } from '@videostudio/shared';
 
@@ -137,4 +144,142 @@ export function formatBytes(bytes: number): string {
   const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / 1024 ** index;
   return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
+}
+
+// --- Proyectos y EDL (F2) ---------------------------------------------------
+
+export async function getProjects(): Promise<ProjectSummary[]> {
+  const body = await request<{ data: ProjectSummary[] }>('/projects');
+  return body.data;
+}
+
+export async function getProject(id: string): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(await request(`/projects/${encodeURIComponent(id)}`));
+}
+
+export async function createProject(videoId: string, name?: string): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request('/projects', {
+      method: 'POST',
+      body: JSON.stringify({ videoId, name }),
+    }),
+  );
+}
+
+export async function updateProject(
+  id: string,
+  patch: { name?: string; silencePreset?: SilencePreset },
+): Promise<void> {
+  await request(`/projects/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  await request(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function addCut(
+  projectId: string,
+  body: { sourceInMs: number; sourceOutMs: number },
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/cuts`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function updateCut(
+  projectId: string,
+  cutId: string,
+  patch: { sourceInMs?: number; sourceOutMs?: number; enabled?: boolean },
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/cuts/${encodeURIComponent(cutId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  );
+}
+
+export async function deleteCut(projectId: string, cutId: string): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/cuts/${encodeURIComponent(cutId)}`, {
+      method: 'DELETE',
+    }),
+  );
+}
+
+export async function bulkToggleCuts(
+  projectId: string,
+  ids: string[],
+  enabled: boolean,
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/cuts/bulk`, {
+      method: 'POST',
+      body: JSON.stringify({ ids, enabled }),
+    }),
+  );
+}
+
+export async function getSilences(projectId: string): Promise<SilenceDetection[]> {
+  const body = await request<{ data: SilenceDetection[] }>(
+    `/projects/${encodeURIComponent(projectId)}/silences`,
+  );
+  return body.data;
+}
+
+export async function detectSilences(
+  projectId: string,
+  preset?: SilencePreset,
+): Promise<{ jobId: string; status: string }> {
+  return request(`/projects/${encodeURIComponent(projectId)}/silences/detect`, {
+    method: 'POST',
+    body: JSON.stringify({ preset }),
+  });
+}
+
+export async function applySilence(
+  projectId: string,
+  detectionId: string,
+  rangeIndexes?: number[],
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/silences/${encodeURIComponent(detectionId)}/apply`,
+      { method: 'POST', body: JSON.stringify({ rangeIndexes }) },
+    ),
+  );
+}
+
+export async function getVersions(projectId: string): Promise<ProjectVersion[]> {
+  const body = await request<{ data: ProjectVersion[] }>(
+    `/projects/${encodeURIComponent(projectId)}/versions`,
+  );
+  return body.data;
+}
+
+export async function restoreVersion(projectId: string, versionId: string): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: 'POST' },
+    ),
+  );
+}
+
+export async function getJob(id: string): Promise<Job> {
+  return JobSchema.parse(await request(`/jobs/${encodeURIComponent(id)}`));
+}
+
+export async function pauseJob(id: string): Promise<{ status: string }> {
+  return request(`/jobs/${encodeURIComponent(id)}/pause`, { method: 'POST' });
+}
+
+export async function resumeJob(id: string): Promise<{ status: string }> {
+  return request(`/jobs/${encodeURIComponent(id)}/resume`, { method: 'POST' });
 }

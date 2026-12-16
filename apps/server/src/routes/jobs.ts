@@ -37,6 +37,16 @@ export function registerJobRoutes(app: FastifyInstance, deps: JobDeps): void {
     return deps.jobs.cancel(id);
   });
 
+  app.post('/api/jobs/:id/pause', async (request) => {
+    const { id } = request.params as { id: string };
+    return deps.jobs.pause(id);
+  });
+
+  app.post('/api/jobs/:id/resume', async (request) => {
+    const { id } = request.params as { id: string };
+    return deps.jobs.resume(id);
+  });
+
   app.post('/api/jobs', async (request, reply) => {
     const body = z
       .object({ type: z.enum(JOB_TYPES), videoId: z.string().min(1) })

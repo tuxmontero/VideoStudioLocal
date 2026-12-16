@@ -42,7 +42,9 @@ SQLite en `${DATA_DIR}/db/videostudio.db` con WAL. Las migraciones son SQL plano
 El esquema completo (settings, hardware, videos, media, projects, EDL y versiones,
 transcripción, jobs, presets, exports, markers, proveedores de IA) se implementa fase a
 fase. F0 crea `settings` y `__migrations`; F1 añade `hardware_probes`,
-`hardware_encoders`, `encoder_lanes`, `videos`, `video_derivatives` y `jobs`.
+`hardware_encoders`, `encoder_lanes`, `videos`, `video_derivatives` y `jobs`;
+F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y amplía
+`jobs` con el estado `paused` y `paused_at`.
 
 ## Pipeline de F1
 
@@ -68,6 +70,29 @@ subida ──▶ temp/<id>.part ──SHA-256──▶ uploads/<id>/original.<ex
 - **Cancelación**: `FfmpegRunner` arranca FFmpeg `detached` y mata el **grupo** con
   `SIGTERM` y `SIGKILL` a los 3 s; el handler borra los ficheros a medias.
 
+## Pipeline de F2
+
+```
+proyecto ──▶ edl_cuts (source time) ──deriveTimeline()──▶ segmentos + duración de salida
+                   ▲                    │
+   detección ──────┘ (solo al aplicar)   └── cada mutación guarda una edl_version
+
+detect_silence (job) ──▶ volumedetect ──▶ silencedetect ──▶ silence_detections (propuesta)
+```
+
+- **Un proyecto por vídeo**: un monólogo es una toma. Quitar el `UNIQUE` de
+  `projects.video_id` permite varias ediciones sin migrar datos.
+- **La detección no edita**: guarda rangos candidatos con su preset y parámetros; aplicar
+  los convierte en cortes en una transacción y deja versión.
+- **Historial lineal**: cada mutación inserta una `edl_version` con `parent_id`;
+  restaurar **añade** otra versión con ese snapshot en vez de mover un puntero.
+- **Padding al crear**: `planSilenceCuts()` aplica el margen al rango detectado y descarta
+  cortes por debajo de 120 ms; al renderizar no se añade nada.
+- **Grabaciones muy bajas**: si el nivel medio es inferior a −45 dB, la ganancia se aplica
+  solo al análisis (`volume=...` antes de `silencedetect`); el original no se toca.
+- **Pausa**: `SIGSTOP` al grupo de procesos congela FFmpeg; `SIGCONT` lo reanuda. Un job
+  pausado que sobrevive a un reinicio se marca `interrupted`.
+
 ## API y eventos
 
 | Ruta | Uso |
@@ -82,6 +107,15 @@ subida ──▶ temp/<id>.part ──SHA-256──▶ uploads/<id>/original.<ex
 | `POST /api/videos/:id/prepare` | encola proxy + miniatura + waveform |
 | `GET /api/jobs` · `GET /api/jobs/:id` | cola con estado, carril y progreso |
 | `POST /api/jobs/:id/cancel` | `cancelling` si corre, `cancelled` si aún estaba en cola |
+| `POST /api/jobs/:id/pause` · `/resume` | congela o reanuda el grupo de procesos; 409 fuera de estado |
+| `GET /api/projects` · `POST /api/projects` | lista con duración resultante; 409 si el vídeo ya tiene proyecto |
+| `GET/PATCH/DELETE /api/projects/:id` | detalle con cortes y timeline, renombrar, borrar (el vídeo sigue) |
+| `POST /api/projects/:id/cuts` · `PATCH/DELETE .../cuts/:cutId` | alta, edición y borrado de cortes |
+| `POST /api/projects/:id/cuts/bulk` | activar/desactivar en bloque |
+| `POST /api/projects/:id/silences/detect` | encola `detect_silence` con preset; 202 |
+| `GET /api/projects/:id/silences` | últimas detecciones con rangos y nivel medio |
+| `POST /api/projects/:id/silences/:detectionId/apply` | convierte los rangos elegidos en cortes |
+| `GET /api/projects/:id/versions` · `POST .../versions/:versionId/restore` | historial y restauración |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |

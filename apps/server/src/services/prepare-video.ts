@@ -12,7 +12,7 @@ import {
   resolveSafePath,
 } from '../media/paths.js';
 import type { FfmpegRunner } from './ffmpeg-runner.js';
-import type { JobHandler } from './jobs.js';
+import { requireLane, type JobHandler } from './jobs.js';
 
 interface PrepareDeps {
   config: Config;
@@ -31,6 +31,8 @@ export function createPrepareVideoHandler(deps: PrepareDeps): JobHandler {
     const { config, repo, probe, runner, logger } = deps;
     const videoId = ctx.job.videoId;
     if (!videoId) throw new Error('El job no tiene vídeo asociado.');
+    // Este trabajo codifica vídeo: sin carril no hay nada que hacer.
+    const decision = requireLane(ctx);
 
     const video = repo.byId(videoId);
     if (!video) throw new Error(`El vídeo ${videoId} ya no existe.`);
@@ -56,10 +58,10 @@ export function createPrepareVideoHandler(deps: PrepareDeps): JobHandler {
       ctx.progress(1, 'proxy');
       await runner.run({
         args: [
-          ...ctx.decision.globalArgs,
+          ...decision.globalArgs,
           '-i',
           originalPath,
-          ...ctx.decision.videoArgs,
+          ...decision.videoArgs,
           '-c:a',
           'aac',
           '-b:a',
@@ -144,7 +146,7 @@ export function createPrepareVideoHandler(deps: PrepareDeps): JobHandler {
       });
 
       ctx.progress(100, 'listo');
-      logger.info({ videoId, lane: ctx.decision.lane }, 'derivados generados');
+      logger.info({ videoId, lane: decision.lane }, 'derivados generados');
     } catch (error) {
       // No dejamos ficheros a medias: se regeneran la próxima vez.
       await Promise.all(

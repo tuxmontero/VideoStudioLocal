@@ -8,12 +8,16 @@ description: Detección de silencios con silencedetect, padding, presets suave/n
 ## Detección de silencios
 
 ```bash
-ffmpeg -hide_banner -nostats -i entrada.mp4 \
-  -af silencedetect=noise=-35dB:d=0.45 -f null - 2>&1 \
+ffmpeg -hide_banner -nostdin -loglevel info -nostats -progress pipe:1 -i entrada.mp4 \
+  -vn -af silencedetect=noise=-35dB:d=0.45 -f null - 2>&1 \
   | grep -E 'silence_(start|end)'
 ```
 
+`silencedetect` escribe en **stderr con nivel info**: con `-loglevel error` no imprime nada. Por eso `FfmpegRunner` acepta `logLevel: 'info'` y el progreso sigue leyéndose de stdout.
+
 Parseo: empareja `silence_start: X` con `silence_end: Y | silence_duration: Z`. Si el vídeo termina en silencio, `silence_end` puede faltar: usa la duración del vídeo (ffprobe) como cierre.
+
+Las fronteras detectadas no caen exactamente en el corte digital del audio (ventana de análisis y códec): en un tono cortado a 3,0 s la detección puede marcar 3,02 s. Es esperado; el padding absorbe la diferencia. Verificado en F2: 12 s con dos silencios de 2 s → rangos 3,02–5,02 y 7,01–9,01, 8,406 s de salida con padding de 100 ms.
 
 ## Presets (puntos de partida, siempre revisables)
 
@@ -47,7 +51,7 @@ No corrigas gramática ni puntuación del hablante.
 
 ## Reglas
 
-- La detección no modifica la EDL: crea cortes con `reason: 'silence' | 'filler' | 'retake'` y `payload_json` con los parámetros usados.
+- La detección **no modifica la EDL**: guarda una propuesta en `silence_detections` (rangos ya con padding, preset y parámetros). Aplicarla crea cortes con `reason: 'silence' | 'filler' | 'retake'` y `payload_json` con los parámetros usados; solo se aplican los rangos marcados.
 - Todo corte es reversible (booleano `enabled`).
 - Un corte nunca debe dejar menos de ~120 ms de audio: sonaría a chasquido.
 

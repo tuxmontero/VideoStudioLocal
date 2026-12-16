@@ -27,6 +27,7 @@ interface UploadItem {
 const JOB_BADGE: Record<JobStatus, 'ok' | 'warn' | 'fail' | 'unknown'> = {
   queued: 'unknown',
   running: 'warn',
+  paused: 'warn',
   done: 'ok',
   error: 'fail',
   cancelled: 'fail',

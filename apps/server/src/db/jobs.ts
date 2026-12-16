@@ -14,6 +14,7 @@ interface JobRow {
   created_at: number;
   started_at: number | null;
   finished_at: number | null;
+  paused_at: number | null;
 }
 
 const mapJob = (row: JobRow): Job => ({
@@ -28,6 +29,7 @@ const mapJob = (row: JobRow): Job => ({
   createdAt: row.created_at,
   startedAt: row.started_at,
   finishedAt: row.finished_at,
+  pausedAt: row.paused_at,
 });
 
 export interface JobListOptions {
@@ -45,7 +47,17 @@ export interface JobsRepo {
   queued(limit?: number): Job[];
   markRunning(id: string, lane: string | null): void;
   updateProgress(id: string, progress: number, stage: string | null): void;
-  finish(id: string, status: Exclude<JobStatus, 'queued' | 'running'>, error?: string | null): void;
+  finish(
+    id: string,
+    status: Exclude<JobStatus, 'queued' | 'running' | 'paused'>,
+    error?: string | null,
+  ): void;
+  /** Datos de entrada del job (payload_json sin parsear). */
+  payload(id: string): string | null;
+  /** running|queued → paused. Devuelve false si el estado no lo permite. */
+  pause(id: string): boolean;
+  /** paused → running|queued. Devuelve false si no estaba pausado. */
+  resume(id: string, next: 'running' | 'queued'): boolean;
   /** Reinicio: lo que estaba en marcha no puede continuar. */
   markOrphansInterrupted(): number;
 }
@@ -131,15 +143,54 @@ export function createJobsRepo(db: Db): JobsRepo {
       );
     },
 
+    payload(id) {
+      const row = db.prepare('SELECT payload_json FROM jobs WHERE id = ?').get(id) as
+        | { payload_json: string | null }
+        | undefined;
+      return row?.payload_json ?? null;
+    },
+
+    pause(id) {
+      return (
+        db
+          .prepare(
+            `UPDATE jobs SET status = 'paused', paused_at = ?
+             WHERE id = ? AND status IN ('running', 'queued')`,
+          )
+          .run(Date.now(), id).changes > 0
+      );
+    },
+
+    resume(id, next) {
+      return (
+        db
+          .prepare(
+            "UPDATE jobs SET status = ?, paused_at = NULL WHERE id = ? AND status = 'paused'",
+          )
+          .run(next, id).changes > 0
+      );
+    },
+
     markOrphansInterrupted() {
-      return db
+      const now = Date.now();
+      // Un job pausado tampoco puede reanudarse: su proceso ya no existe.
+      const paused = db
+        .prepare(
+          `UPDATE jobs SET status = 'interrupted',
+             error = COALESCE(error, 'El contenedor se reinició con el job pausado.'),
+             finished_at = ?
+           WHERE status = 'paused'`,
+        )
+        .run(now).changes;
+      const running = db
         .prepare(
           `UPDATE jobs SET status = 'interrupted',
              error = COALESCE(error, 'El contenedor se reinició con el job en marcha.'),
              finished_at = ?
            WHERE status = 'running'`,
         )
-        .run(Date.now()).changes;
+        .run(now).changes;
+      return paused + running;
     },
   };
 }

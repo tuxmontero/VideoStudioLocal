@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
-import { Activity, Cpu, Film } from 'lucide-react';
+import { Activity, Cpu, Film, Scissors } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const LINKS = [
   { path: '/', label: 'Estado', icon: Activity },
   { path: '/videos', label: 'Biblioteca', icon: Film },
+  { path: '/projects', label: 'Proyectos', icon: Scissors },
   { path: '/hardware', label: 'Hardware', icon: Cpu },
 ] as const;
 
@@ -22,9 +23,19 @@ export function Layout({ path, children }: { path: string; children: ReactNode }
               <a
                 key={target}
                 href={`#${target}`}
-                aria-current={path === target ? 'page' : undefined}
+                aria-current={
+                  path === target || (target === '/projects' && path.startsWith('/projects/'))
+                    ? 'page'
+                    : undefined
+                }
                 className={cn(
-                  buttonVariants({ variant: path === target ? 'secondary' : 'ghost', size: 'sm' }),
+                  buttonVariants({
+                    variant:
+                      path === target || (target === '/projects' && path.startsWith('/projects/'))
+                        ? 'secondary'
+                        : 'ghost',
+                    size: 'sm',
+                  }),
                 )}
               >
                 <Icon className="h-4 w-4" />

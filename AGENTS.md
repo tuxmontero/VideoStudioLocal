@@ -107,7 +107,7 @@ sin anotarlo en `docs/skills.md`.
 |---|---|---|
 | F0 | monorepo, Docker, agentes, skills | ✅ entregada |
 | F1 | hardware + planificador + subida/proxies | ✅ entregada |
-| F2 | proyectos, EDL, silencios, jobs | pendiente |
+| F2 | proyectos, EDL, silencios, jobs | ✅ entregada |
 | F3 | transcripción + edición por texto | pendiente |
 | F4 | audio, subtítulos, export | pendiente |
 | F4b | media + overlays | pendiente |

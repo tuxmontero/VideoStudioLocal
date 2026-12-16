@@ -12,14 +12,17 @@ EDL en SQLite y se pueden deshacer.
 
 ## Estado
 
-Fases **F0** y **F1** entregadas:
+Fases **F0**, **F1** y **F2** entregadas:
 
 - **F0** — monorepo, Docker completo, diagnóstico de host/GPU, agentes y skills.
 - **F1** — detección real de encoders (NVENC/QSV/VAAPI/CPU) con histórico, planificador de
   carriles, subida en streaming con hash y deduplicado, y proxies 720p + miniatura +
   waveform como trabajos de cola con progreso en vivo y cancelación.
+- **F2** — proyectos con EDL no destructiva (cortes en source time), detección de silencios
+  con presets que solo propone, historial de versiones restaurable, y pausa/reanudación de
+  trabajos con `SIGSTOP`/`SIGCONT`.
 
-Las fases F2–F7 están descritas en `AGENTS.md`.
+Las fases F3–F7 están descritas en `AGENTS.md`.
 
 ## Requisitos del host
 
