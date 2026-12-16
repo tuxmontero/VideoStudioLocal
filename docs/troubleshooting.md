@@ -282,3 +282,33 @@ Los marcadores `note`/`highlight` son puntuales (sin `end_ms`). Para cortar desd
 puntual hay que indicar el rango en el body
 (`POST /api/projects/:id/markers/:markerId/cut` con `sourceInMs`/`sourceOutMs`); para los
 `retake` grabados con `M` el rango ya viene incluido.
+
+## IA: errores típicos y pistas
+
+- **401/403 al probar un proveedor**: «Clave API incorrecta o ausente». Revisa la clave en
+  Editar; OpenRouter la exige siempre. No se reintenta un 401.
+- **Conexión rechazada / timeout** contra Ollama o llama.cpp: el servidor no escucha en
+  `0.0.0.0` o el puerto no es el esperado. Desde el contenedor `app` el host se alcanza
+  como `host.docker.internal`; los valores por defecto son `:11434` (Ollama) y `:8080`
+  (llama.cpp).
+- **Modelo no encontrado**: en Ollama descarga el modelo (`ollama pull <modelo>`); en
+  proveedores remotos revisa el identificador exacto. Configura un «modelo por defecto»
+  o escríbelo al generar.
+- **JSON inválido tras el reintento**: el proveedor no sigue el esquema ni con
+  instrucciones; prueba un modelo más capaz o sube `contextTokens`. La sugerencia no se
+  guarda si no valida.
+- **428 `confirm_internet_required`**: el proveedor tiene alcance 🔴 Internet y falta
+  confirmar. Confirma en la UI (con opción de recordar el consentimiento por proveedor)
+  o revoca el permiso desde la página IA. Las URLs `192.0.2.x` o dominios públicos se
+  clasifican como Internet.
+- **No se puede descifrar la clave**: falta `/data/db/secret.key` o no coincide con el
+  que cifró la clave. Restaura el backup (incluye `db/secret.key`) o vuelve a
+  introducir las claves API; no hay forma de recuperarlas sin ese fichero.
+
+## IA: la respuesta tarda o hay que trocear la transcripción
+
+Los proveedores locales tienen timeout configurable (por defecto 120 s). Las
+transcripciones que no caben en `contextTokens` se parten en hasta 10 fragmentos y se
+hacen varias llamadas; si no caben, sube `contextTokens` o usa un modelo con más
+contexto. Los logs solo muestran ids, tipo, modelo, fragmentos y latencia: nunca el texto
+ni la clave.

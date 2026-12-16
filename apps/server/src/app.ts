@@ -12,6 +12,7 @@ import { loadConfig } from './config.js';
 import { createLogger } from './logging.js';
 import { openDatabase, type Db } from './db/client.js';
 import { defaultMigrationsDir, runMigrations } from './db/migrate.js';
+import { createAIProvidersRepo } from './db/ai-providers.js';
 import { createCutsRepo } from './db/edl-cuts.js';
 import { createExportsRepo } from './db/exports.js';
 import { createHardwareRepo } from './db/hardware.js';
@@ -24,10 +25,12 @@ import { createProjectsRepo } from './db/projects.js';
 import { createScriptsRepo } from './db/scripts.js';
 import { createSilencesRepo } from './db/silences.js';
 import { createSubtitleStylesRepo } from './db/subtitle-styles.js';
+import { createSuggestionsRepo } from './db/suggestions.js';
 import { createTranscriptsRepo } from './db/transcripts.js';
 import { createVersionsRepo } from './db/versions.js';
 import { createVideosRepo } from './db/videos.js';
 import { createFfprobe } from './media/ffprobe.js';
+import { registerAIRoutes } from './routes/ai.js';
 import { registerExportRoutes } from './routes/exports.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerHardwareRoutes } from './routes/hardware.js';
@@ -45,6 +48,8 @@ import { JobRunner } from './services/jobs.js';
 import { LaneScheduler } from './services/lane-scheduler.js';
 import { createPrepareVideoHandler } from './services/prepare-video.js';
 import { ProjectService } from './services/projects.js';
+import { AIProviderService } from './services/ai/providers.js';
+import { SuggestionsService } from './services/ai/suggestions.js';
 import { createExportHandler, ExportsService } from './services/exports.js';
 import { MarkersService } from './services/markers.js';
 import { MediaService } from './services/media.js';
@@ -114,6 +119,8 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const overlaysRepo = createOverlaysRepo(db);
   const markersRepo = createMarkersRepo(db);
   const scriptsRepo = createScriptsRepo(db);
+  const aiProvidersRepo = createAIProvidersRepo(db);
+  const suggestionsRepo = createSuggestionsRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -167,6 +174,21 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     projects,
   });
   const scripts = new ScriptsService(scriptsRepo);
+  const aiProviders = new AIProviderService({
+    config,
+    repo: aiProvidersRepo,
+    logger,
+  });
+  const suggestions = new SuggestionsService({
+    projects: projectsRepo,
+    projectService: projects,
+    providers: aiProviders,
+    suggestions: suggestionsRepo,
+    transcripts: transcriptsRepo,
+    markers: markersRepo,
+    media: mediaRepo,
+    logger,
+  });
   const transcripts = new TranscriptService({ transcripts: transcriptsRepo, videos: videosRepo });
   const whisper = new WhisperClient({
     baseUrl: config.WHISPER_URL,
@@ -338,6 +360,7 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   registerRecordingRoutes(app, { recordings, projects, jobsRepo, jobs });
   registerMarkerRoutes(app, { markers });
   registerScriptRoutes(app, { scripts });
+  registerAIRoutes(app, { providers: aiProviders, suggestions });
   registerProjectRoutes(app, { projects, jobsRepo, jobs });
   registerExportRoutes(app, {
     config,

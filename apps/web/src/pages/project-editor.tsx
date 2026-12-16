@@ -23,6 +23,7 @@ import {
 import { ExportPanel } from '@/components/export-panel';
 import { MarkersPanel } from '@/components/markers-panel';
 import { OverlayPanel } from '@/components/overlay-panel';
+import { SuggestionsPanel } from '@/components/suggestions-panel';
 import { TranscriptPanel } from '@/components/transcript-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -725,6 +726,13 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             videoId={detail.videoId}
             currentMs={currentMs}
             onSeek={seek}
+            onProjectUpdated={applyDetail}
+            onMessage={setMessage}
+          />
+
+          <SuggestionsPanel
+            projectId={projectId}
+            detail={detail}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
           />

@@ -12,8 +12,10 @@ import {
   mergeFillerRanges,
   selectionToRange,
   type CutReason,
+  type AnnotationConfig,
   type EdlCut,
   type EdlCutRecord,
+  type MediaOverlayConfig,
   type OverlayAnchorInput,
   type OverlayRecord,
   type Project,
@@ -22,6 +24,8 @@ import {
   type ProjectVersion,
   type SilenceDetection,
   type SilencePreset,
+  type SuggestedCut,
+  type SuggestedOverlay,
   type Timeline,
 } from '@videostudio/shared';
 import type { Db } from '../db/client.js';
@@ -716,6 +720,110 @@ export class ProjectService {
       this.refreshOrphanFlagsForProject(id);
       this.snapshot(id, 'borrar overlay');
     })();
+    return this.detail(id);
+  }
+
+  /** Aplica en bloque cortes sugeridos por IA (una sola versión). */
+  addSuggestedCuts(id: string, cuts: readonly SuggestedCut[], suggestionId: string): ProjectDetail {
+    this.requireProject(id);
+    if (!cuts.length) throw new HttpError(400, 'No hay cortes seleccionados.');
+    const duration = this.durationOf(id);
+    for (const cut of cuts) {
+      this.validateRange(duration, cut.sourceInMs, cut.sourceOutMs);
+    }
+    this.deps.db.transaction(() => {
+      this.deps.cuts.insertMany(
+        cuts.map((cut) => ({
+          id: randomUUID(),
+          projectId: id,
+          sourceInMs: cut.sourceInMs,
+          sourceOutMs: cut.sourceOutMs,
+          enabled: true,
+          reason: 'manual' as const,
+          payload: {
+            origin: 'ai_suggestion',
+            suggestionId,
+            title: cut.title,
+            reason: cut.reason,
+            confidence: cut.confidence,
+          },
+        })),
+      );
+      this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
+      this.snapshot(id, `sugerencia IA: ${cuts.length} corte${cuts.length === 1 ? '' : 's'}`);
+    })();
+    this.deps.logger.info({ projectId: id, cuts: cuts.length, suggestionId }, 'cortes sugeridos aplicados');
+    return this.detail(id);
+  }
+
+  /** Aplica en bloque overlays/anotaciones sugeridos por IA (una sola versión). */
+  addSuggestedOverlays(
+    id: string,
+    overlays: readonly SuggestedOverlay[],
+    suggestionId: string,
+  ): ProjectDetail {
+    const project = this.requireProject(id);
+    if (!overlays.length) throw new HttpError(400, 'No hay overlays seleccionados.');
+    const video = this.deps.videos.byId(project.videoId);
+    if (!video?.durationMs) throw new HttpError(422, 'El vídeo no tiene duración conocida.');
+    const duration = video.durationMs;
+
+    const prepared = overlays.map((overlay) => {
+      let mediaId: string | null = null;
+      let config: MediaOverlayConfig | AnnotationConfig;
+      if (overlay.kind === 'annotation') {
+        config = AnnotationConfigSchema.parse(overlay.config);
+      } else {
+        const media = this.deps.media.byId(overlay.mediaId);
+        if (!media) throw new HttpError(404, `Medio no encontrado: ${overlay.mediaId}.`);
+        if (media.kind !== overlay.kind) {
+          throw new HttpError(400, 'El medio no coincide con el tipo de overlay sugerido.');
+        }
+        mediaId = media.id;
+        config = MediaOverlayConfigSchema.parse(overlay.config);
+      }
+      const anchor = this.resolveOverlayAnchor(project.videoId, duration, {
+        anchorKind: 'time',
+        sourceStartMs: overlay.startMs,
+        sourceEndMs: overlay.endMs,
+      });
+      return {
+        kind: overlay.kind,
+        mediaId,
+        label: overlay.label?.trim() || null,
+        anchor,
+        config,
+      };
+    });
+
+    this.deps.db.transaction(() => {
+      for (const item of prepared) {
+        this.deps.overlays.insert({
+          id: randomUUID(),
+          projectId: id,
+          kind: item.kind,
+          mediaId: item.mediaId,
+          label: item.label,
+          anchorKind: item.anchor.anchorKind,
+          wordStartIdx: item.anchor.wordStartIdx,
+          wordEndIdx: item.anchor.wordEndIdx,
+          sourceStartMs: item.anchor.sourceStartMs,
+          sourceEndMs: item.anchor.sourceEndMs,
+          configJson: JSON.stringify(item.config),
+        });
+      }
+      this.deps.projects.touch(id);
+      this.refreshOrphanFlagsForProject(id);
+      this.snapshot(
+        id,
+        `sugerencia IA: ${prepared.length} overlay${prepared.length === 1 ? '' : 's'}`,
+      );
+    })();
+    this.deps.logger.info(
+      { projectId: id, overlays: prepared.length, suggestionId },
+      'overlays sugeridos aplicados',
+    );
     return this.detail(id);
   }
 

@@ -12,7 +12,7 @@ EDL en SQLite y se pueden deshacer.
 
 ## Estado
 
-Fases **F0**, **F1**, **F2**, **F3**, **F4**, **F4b** y **F5** entregadas:
+Fases **F0**, **F1**, **F2**, **F3**, **F4**, **F4b**, **F5** y **F6** entregadas:
 
 - **F0** — monorepo, Docker completo, diagnóstico de host/GPU, agentes y skills.
 - **F1** — detección real de encoders (NVENC/QSV/VAAPI/CPU) con histórico, planificador de
@@ -36,12 +36,17 @@ Fases **F0**, **F1**, **F2**, **F3**, **F4**, **F4b** y **F5** entregadas:
   1080×1920, `MediaRecorder` WebM subido por chunks, teleprompter con guiones en SQLite,
   marcadores en vivo (M toma falsa / N nota), pines en la timeline y corte `retake`
   desde el editor.
+- **F6** — proveedores IA OpenAI-compatible (`#/ai`: openrouter, opencode, ollama,
+  llamacpp, custom) con claves AES-256-GCM, prueba de conexión, chat SSE cancelable,
+  alcance de red 🟢/🟡/🔴 con confirmación obligatoria para Internet, y sugerencias
+  aprobables (cortes, clips, gancho, traducción y overlays) con salida estructurada y
+  fallback zod.
 
 Hardware validado en este equipo: RTX 500 Ada con NVENC (H.264/H.265 + decodificación CUDA),
 VAAPI en la iGPU Intel y CPU. QSV no arranca con esta combinación driver/kernel y el
 planificador cae a VAAPI; es esperado.
 
-Las fases F6–F7 están descritas en `AGENTS.md`.
+La fase F7 está descrita en `AGENTS.md`.
 
 ## Requisitos del host
 

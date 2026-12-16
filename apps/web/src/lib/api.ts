@@ -1,4 +1,6 @@
 import {
+  AIProviderListSchema,
+  AIProviderSchema,
   CreateExportResponseSchema,
   CreateRecordingResponseSchema,
   ExportListSchema,
@@ -13,14 +15,22 @@ import {
   MusicUploadResponseSchema,
   OutputSettingsSchema,
   ProjectDetailSchema,
+  ProviderModelsSchema,
+  ProviderTestResultSchema,
   ScriptListSchema,
   ScriptSchema,
   SubtitleStyleRecordSchema,
+  SuggestionAppliedResponseSchema,
+  SuggestionListSchema,
+  SuggestionSchema,
   TranscriptSchema,
   VideoListSchema,
   VideoSchema,
+  type AIProvider,
   type AudioSettings,
   type CreateOverlayBody,
+  type CreateProviderBody,
+  type CreateSuggestionBody,
   type ExportRecord,
   type FinishRecordingBody,
   type FinishRecordingResponse,
@@ -33,13 +43,17 @@ import {
   type ProjectDetail,
   type ProjectSummary,
   type ProjectVersion,
+  type ProviderTestResult,
   type Script,
   type SilenceDetection,
   type SilencePreset,
+  type StreamChatBody,
   type SubtitleStyle,
   type SubtitleStyleRecord,
+  type Suggestion,
   type Transcript,
   type UpdateOverlayBody,
+  type UpdateProviderBody,
   type Video,
 } from '@videostudio/shared';
 
@@ -649,4 +663,148 @@ export async function updateScript(id: string, patch: { title?: string; body?: s
 
 export async function deleteScript(id: string): Promise<void> {
   await request(`/scripts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// --- Proveedores de IA y sugerencias (F6) -----------------------------------
+
+export async function getAIProviders(): Promise<AIProvider[]> {
+  const body = await request<{ data: AIProvider[] }>('/ai/providers');
+  return AIProviderListSchema.parse({ data: body.data, total: body.data.length }).data;
+}
+
+export async function createAIProvider(body: CreateProviderBody): Promise<AIProvider> {
+  return AIProviderSchema.parse(await request('/ai/providers', { method: 'POST', body: JSON.stringify(body) }));
+}
+
+export async function updateAIProvider(id: string, body: UpdateProviderBody): Promise<AIProvider> {
+  return AIProviderSchema.parse(
+    await request(`/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function deleteAIProvider(id: string): Promise<void> {
+  await request(`/ai/providers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function testAIProvider(id: string): Promise<ProviderTestResult> {
+  return ProviderTestResultSchema.parse(
+    await request(`/ai/providers/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  );
+}
+
+export async function getAIProviderModels(id: string): Promise<string[]> {
+  const body = await request<{ models: string[] }>(`/ai/providers/${encodeURIComponent(id)}/models`);
+  return ProviderModelsSchema.parse(body).models;
+}
+
+export type ChatStreamEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'done'; usage?: { promptTokens?: number; completionTokens?: number } | null }
+  | { type: 'error'; error: string };
+
+export async function streamAIChat(
+  providerId: string,
+  body: StreamChatBody,
+  onEvent: (event: ChatStreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`/api/ai/providers/${encodeURIComponent(providerId)}/chat/stream`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    let details: Record<string, unknown> = {};
+    try {
+      const payload = (await response.json()) as { error?: string } & Record<string, unknown>;
+      message = payload.error ?? message;
+      details = payload;
+    } catch {
+      // sin JSON
+    }
+    const error = new Error(message) as Error & { status?: number; details?: Record<string, unknown> };
+    error.status = response.status;
+    error.details = details;
+    throw error;
+  }
+  if (!response.body) throw new Error('La API no devolvió stream SSE.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline = buffer.indexOf('\n');
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf('\n');
+      if (!line.startsWith('data:')) continue;
+      const raw = line.slice(5).trim();
+      if (!raw) continue;
+      try {
+        const event = JSON.parse(raw) as ChatStreamEvent;
+        onEvent(event);
+      } catch {
+        // línea no JSON: se ignora
+      }
+    }
+  }
+}
+
+export async function getSuggestions(projectId: string): Promise<Suggestion[]> {
+  const body = SuggestionListSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/suggestions`),
+  );
+  return body.data;
+}
+
+export async function createSuggestion(
+  projectId: string,
+  body: CreateSuggestionBody,
+): Promise<Suggestion> {
+  return SuggestionSchema.parse(
+    await request(`/projects/${encodeURIComponent(projectId)}/suggestions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function applySuggestion(
+  projectId: string,
+  suggestionId: string,
+  body: { indexes?: number[] } = {},
+): Promise<{ suggestion: Suggestion; project?: ProjectDetail }> {
+  return SuggestionAppliedResponseSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/suggestions/${encodeURIComponent(suggestionId)}/apply`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  ) as { suggestion: Suggestion; project?: ProjectDetail };
+}
+
+export async function rejectSuggestion(projectId: string, suggestionId: string): Promise<Suggestion> {
+  return SuggestionSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/suggestions/${encodeURIComponent(suggestionId)}/reject`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+  );
+}
+
+export async function deleteSuggestion(projectId: string, suggestionId: string): Promise<void> {
+  await request(
+    `/projects/${encodeURIComponent(projectId)}/suggestions/${encodeURIComponent(suggestionId)}`,
+    { method: 'DELETE' },
+  );
 }

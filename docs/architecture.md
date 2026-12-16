@@ -49,7 +49,8 @@ F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y ampl�
 `subtitle_styles`, `project_output_settings` (subtítulos y audio por proyecto) y
 `exports`; F4b añade `media_assets` (biblioteca de imágenes/clips) y `edl_overlays`
 (overlays de medios y anotaciones vectoriales en source time); F5 añade `markers`
-(notas y tomas falsas ligadas al vídeo) y `teleprompter_scripts`.
+(notas y tomas falsas ligadas al vídeo) y `teleprompter_scripts`; F6 añade
+`ai_providers` (claves cifradas AES-256-GCM con `db/secret.key`) y `ai_suggestions`.
 
 ## Pipeline de F1
 
@@ -236,6 +237,44 @@ navegador ──POST /api/recordings/:id/chunks──▶ temp/recordings/<id>.pa
 - **Teleprompter**: guiones CRUD en SQLite; scroll con `requestAnimationFrame` y
   ajustes de velocidad/letra/espejo en `localStorage`.
 
+## Pipeline de F6
+
+```
+#/ai (proveedores)                         editor → Sugerencias IA
+proveedor: tipo/base_url/key cifrada       POST /api/projects/:id/suggestions
+  │ test: /models + chat mínimo              │ consentimiento 🔴 (428 si falta)
+  │ chat SSE (delta/done/error)              │ trocear por contextTokens
+  ▼                                          ▼
+OpenAICompatibleProvider ◀── generateStructured (json_schema → fallback 1 reintento + zod)
+  │                                          │
+  └─ timeout/reintentos 5xx/red              ▼
+                                         ai_suggestions (proposed)
+                                              │ aplicar (cuts/overlays) → ProjectService
+                                              ▼
+                                         versión nueva en edl_versions
+```
+
+- **Proveedores**: `openrouter`, `opencode`, `ollama`, `llamacpp`, `custom`; varias
+  instancias por tipo. Clave cifrada con AES-256-GCM y clave maestra local
+  `db/secret.key` (0600); la API solo expone `hasKey` y `keyMasked` (`****abcd`).
+- **Alcance de red**: `classifyNetworkScope(baseUrl)` → `local` (loopback,
+  `host.docker.internal`), `lan` (RFC1918/ULA/`.local`/`.lan`…) o `internet`.
+  Enviar contenido del proyecto a Internet exige `confirmInternet: true` o
+  `allowInternetTranscripts`; si no, `428 confirm_internet_required` sin petición
+  saliente.
+- **Errores**: 4xx accionables sin reintento (salvo 429), 5xx/red con backoff (500 ms,
+  1 s), timeout por proveedor; logs solo con ids/tipo/modelo/latencia/tokens.
+- **Salida estructurada**: `json_schema` estricto; si el proveedor lo rechaza (400/422)
+  o el JSON/zod falla, un único reintento con instrucciones + error zod y sin
+  `response_format`. Todo payload se valida con zod antes de guardarse.
+- **SSE**: `POST /api/ai/providers/:id/chat/stream` reenvía deltas OpenAI como
+  `data: {"type":"delta"|"done"|"error",…}`; cerrar la conexión aborta el upstream.
+- **Sugerencias**: `cuts`, `clips`, `hook`, `translation` y `overlays`; se guardan
+  `proposed` sin tocar la EDL. `apply` para `cuts`/`overlays` crea los elementos en
+  bloque con una sola versión (`addSuggestedCuts`/`addSuggestedOverlays`); el resto se
+  marca `applied`/`rejected`. Transcripciones largas se trocean por
+  `chunkTranscriptForTokenBudget()` (máx. 10 fragmentos) y se combinan.
+
 ## API y eventos
 
 | Ruta | Uso |
@@ -277,6 +316,11 @@ navegador ──POST /api/recordings/:id/chunks──▶ temp/recordings/<id>.pa
 | `GET/POST /api/videos/:id/markers` · `PATCH/DELETE /api/markers/:id` | marcadores del vídeo |
 | `POST /api/projects/:id/markers/:markerId/cut` | convierte un retake en corte versionado |
 | `GET/POST /api/scripts` · `PATCH/DELETE /api/scripts/:id` | guiones del teleprompter |
+| `GET/POST /api/ai/providers` · `PATCH/DELETE /api/ai/providers/:id` | proveedores IA (clave cifrada, nunca devuelta) |
+| `POST /api/ai/providers/:id/test` · `GET .../models` | prueba de conexión (latencia, modelos, chat mínimo) y listado de modelos |
+| `POST /api/ai/providers/:id/chat/stream` | SSE cancelable (`delta`/`done`/`error`); 428 si Internet sin confirmar |
+| `GET/POST /api/projects/:id/suggestions` | historial / generar propuesta (no aplica nada) |
+| `POST .../suggestions/:id/apply` · `reject` · `DELETE .../:id` | aplicar (cuts/overlays), descartar o borrar del historial |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
@@ -312,6 +356,7 @@ SWR ni fetch suelto en componentes.
 | capas de overlay/anotación | `packages/remotion/src/OverlayLayer.tsx`, `AnnotationLayer.tsx` |
 | grabación y marcadores | `apps/server/src/services/recordings.ts`, `markers.ts`, `apps/web/src/pages/record.tsx`, `lib/recorder.ts` |
 | teleprompter | `apps/web/src/components/teleprompter.tsx`, `apps/server/src/services/scripts.ts` |
+| IA: proveedores, cifrado, structured y sugerencias | `apps/server/src/services/ai/`, `packages/shared/src/ai/`, `apps/web/src/pages/ai.tsx`, `components/suggestions-panel.tsx` |
 | API y eventos | `apps/server/src/app.ts`, `routes/`, `ws/` |
 | panel | `apps/web/src/pages/`, `components/ui/` |
 | composición 9:16 | `packages/remotion/src/` |

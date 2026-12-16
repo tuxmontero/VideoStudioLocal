@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Activity, Cpu, Film, Image, Scissors, Video } from 'lucide-react';
+import { Activity, Cpu, Film, Image, Scissors, Sparkles, Video } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -9,6 +9,7 @@ const LINKS = [
   { path: '/media', label: 'Medios', icon: Image },
   { path: '/record', label: 'Grabar', icon: Video },
   { path: '/projects', label: 'Proyectos', icon: Scissors },
+  { path: '/ai', label: 'IA', icon: Sparkles },
   { path: '/hardware', label: 'Hardware', icon: Cpu },
 ] as const;
 
