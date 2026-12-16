@@ -1,0 +1,23 @@
+node_modules/
+dist/
+build/
+coverage/
+.pnpm-store/
+*.tsbuildinfo
+
+# Entorno y datos locales
+.env
+.env.local
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Salidas de herramientas
+*.log
+.remotion/
+.vite/
+.DS_Store
+__pycache__/
+*.pyc
+.venv/

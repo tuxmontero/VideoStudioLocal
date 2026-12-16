@@ -1,0 +1,17 @@
+{
+  "name": "videostudio-local",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.18.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "test": "pnpm --filter @videostudio/shared build && pnpm -r --if-present test",
+    "typecheck": "pnpm --filter @videostudio/shared build && pnpm -r --if-present typecheck",
+    "agents:sync": "node --experimental-strip-types scripts/agents-sync.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

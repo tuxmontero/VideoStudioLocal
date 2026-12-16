@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+.env
+data
+*.db
+*.log
+.agents
+.claude
+docs
+tests
+**/__pycache__
+**/.venv

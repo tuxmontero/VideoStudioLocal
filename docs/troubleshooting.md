@@ -1,0 +1,100 @@
+# Troubleshooting
+
+Empieza siempre por:
+
+```bash
+make host-check        # host: driver, Docker, toolkit, /dev/dri, datos
+make ps                # estado de los contenedores
+make logs              # logs de app y whisper
+curl -s http://127.0.0.1:3000/api/health
+```
+
+## `make up` falla con `could not select device driver "nvidia"`
+
+Falta el **NVIDIA Container Toolkit** (el driver por sí solo no basta). `make host-check`
+lo marca como crítico.
+
+```bash
+sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+docker run --rm --gpus all ubuntu:24.04 nvidia-smi -L
+```
+
+Si usas CDI: `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`.
+
+Mientras no lo instales puedes validar la aplicación sin GPU:
+
+```bash
+docker compose build app
+docker run --rm --device /dev/dri --group-add 992 \
+  -v "$HOME/VideoStudio:/data" -p 127.0.0.1:3100:3000 videostudio/app:dev
+make check-gpu-cpu    # QSV/VAAPI/CPU sin reserva NVIDIA
+```
+
+## NVENC falla dentro del contenedor
+
+1. `NVIDIA_DRIVER_CAPABILITIES` debe incluir `video` (está en `compose.yaml`).
+2. `docker run --rm --gpus all ubuntu:24.04 nvidia-smi -L` debe funcionar en el host.
+3. Tras cambiar el runtime: `sudo systemctl daemon-reload && sudo systemctl restart docker`.
+4. `OpenEncodeSessionEx failed` = límite de sesiones NVENC (2 por defecto en esta GPU).
+5. `make check-gpu` muestra el stderr exacto de cada prueba.
+
+## QSV falla pero VAAPI funciona
+
+En este equipo (Meteor Lake, iHD 24.1) `h264_qsv` puede devolver
+`Function not implemented` mientras que `h264_vaapi` sobre el **mismo** nodo funciona.
+No es un fallo del contenedor: usa el carril VAAPI. Comprueba el nodo correcto con:
+
+```bash
+docker compose exec app vainfo --display drm --device /dev/dri/renderD129
+```
+
+`renderD128` suele ser la GPU NVIDIA (sin VAAPI); el nodo Intel es el que reporta
+`Intel iHD driver`. El `RENDER_GID` de `.env` debe ser el GID del grupo `render`.
+
+## El usuario no puede escribir en `~/VideoStudio`
+
+El contenedor corre con `PUID:PGID` de `.env`. Si los ficheros se crearon con otro UID:
+
+```bash
+id -u; id -g
+make bootstrap        # vuelve a leer UID/GID del host
+sudo chown -R "$(id -u):$(id -g)" ~/VideoStudio
+```
+
+## `pnpm` o los tipos fallan en un clon nuevo
+
+`@videostudio/shared` se consume compilado (`dist/`). Los scripts raíz ya lo construyen:
+
+```bash
+make install
+make typecheck
+make test
+```
+
+Si ejecutas `pnpm` a mano en el toolbox, usa `pnpm test` / `pnpm typecheck` (raíz), no
+`pnpm -r` directamente.
+
+## Whisper arranca pero `cuda_devices` es 0
+
+Significa que CTranslate2 no ve CUDA: normalmente falta el toolkit NVIDIA o la reserva
+de GPU. El worker sigue respondiendo en CPU (muy lento) para no romper la app. Con GPU,
+el modelo por defecto es `small` con `int8_float16` (4 GB de VRAM compartidos con NVENC).
+
+## El panel carga en blanco
+
+- Comprueba `curl -s http://127.0.0.1:3000/api/health`; si falla, mira `make logs`.
+- En desarrollo (`make dev`) el panel está en `http://127.0.0.1:5173`.
+- La UI debe mostrar un estado de error legible con la API caída, nunca pantalla en blanco.
+
+## La UI del navegador integrado no arranca
+
+Error `browser IPC directory must be owned by you with mode 0700`: es un problema del
+entorno de escritorio de OpenCode, no de la aplicación. Verifica la UI con `curl`, con
+otro navegador en `http://127.0.0.1:3000` o con `make dev`.
+
+## Puertos ocupados
+
+Todo se publica solo en `127.0.0.1`. Cambia `APP_PORT` (y `WEB_PORT` en desarrollo) en
+`.env`; no edites `compose.yaml` para exponer en `0.0.0.0`.

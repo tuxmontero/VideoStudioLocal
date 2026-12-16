@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node"],
+    // Typecheck/build usan las declaraciones ya compiladas del workspace.
+    // En tiempo de ejecución Node resuelve el symlink de pnpm a packages/shared/dist.
+    "paths": {
+      "@videostudio/shared": ["../../packages/shared/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

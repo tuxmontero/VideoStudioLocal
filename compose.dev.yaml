@@ -1,0 +1,47 @@
+# Desarrollo: `make dev`
+# Añade el dev server de Vite con HMR y ejecuta la API con recarga (tsx watch).
+services:
+  app:
+    build:
+      target: dev
+    command: ["/usr/local/bin/dev-server.sh"]
+    environment:
+      NODE_ENV: development
+      LOG_LEVEL: debug
+    volumes:
+      - type: bind
+        source: .
+        target: /repo
+      - type: bind
+        source: ${DATA_DIR:-./data}
+        target: /data
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.dev.Dockerfile
+    image: videostudio/web-dev:dev
+    container_name: videostudio-web-dev
+    init: true
+    working_dir: /repo
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      HOME: /tmp
+      CI: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      npm_config_store_dir: /tmp/pnpm-store
+      VITE_API_PROXY: http://app:3000
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:5173"
+    volumes:
+      - type: bind
+        source: .
+        target: /repo
+    depends_on:
+      - app
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s

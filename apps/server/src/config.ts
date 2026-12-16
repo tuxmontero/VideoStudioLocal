@@ -1,0 +1,59 @@
+import { z } from 'zod';
+
+const emptyToUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const text = (fallback: string) =>
+  z.preprocess(emptyToUndefined, z.string().min(1).default(fallback));
+
+const port = (fallback: number) =>
+  z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).default(fallback));
+
+const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
+
+export const ConfigSchema = z.object({
+  NODE_ENV: z.preprocess(emptyToUndefined, z.enum(['development', 'production', 'test']).default('production')),
+  HOST: text('127.0.0.1'),
+  PORT: port(3000),
+  DATA_DIR: text('/data'),
+  FFMPEG_PATH: text('/usr/bin/ffmpeg'),
+  FFPROBE_PATH: text('/usr/bin/ffprobe'),
+  WHISPER_URL: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .url()
+      .refine((value) => /^https?:\/\//i.test(value), {
+        message: 'debe ser una URL http(s) con host y puerto',
+      })
+      .default('http://whisper:8000'),
+  ),
+  LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(LOG_LEVELS).default('info')),
+  APP_VERSION: text('0.0.0'),
+  /** Ruta a la carpeta de migraciones SQL. Por defecto, la del paquete. */
+  MIGRATIONS_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+/** Valida el entorno una sola vez, con mensajes de error legibles. */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = ConfigSchema.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || '(raíz)'}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Configuración inválida:\n${issues}`);
+  }
+  return parsed.data;
+}
+
+/** Config determinista para tests, sin depender de process.env. */
+export function testConfig(overrides: Partial<Config> = {}): Config {
+  return ConfigSchema.parse({
+    NODE_ENV: 'test',
+    DATA_DIR: '/tmp/videostudio-test',
+    LOG_LEVEL: 'silent',
+    ...overrides,
+  });
+}

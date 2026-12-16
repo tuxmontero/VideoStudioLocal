@@ -1,0 +1,8 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 10 bloquea scripts de instalación por defecto; estos son necesarios.
+onlyBuiltDependencies:
+  - better-sqlite3
+  - esbuild

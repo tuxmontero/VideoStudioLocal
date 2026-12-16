@@ -1,0 +1,158 @@
+name: videostudio
+
+# --- Anclas compartidas -----------------------------------------------------
+x-gpu-nvidia: &gpu-nvidia
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            # La capability "video" (NVENC) se pasa por NVIDIA_DRIVER_CAPABILITIES
+            # en cada servicio; aquí solo se reserva la GPU.
+            capabilities: [gpu]
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # ---------------------------------------------------------------- aplicación
+  # Fastify + frontend compilado + FFmpeg (NVENC/QSV/VAAPI) + Chrome de Remotion.
+  app:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      target: runtime
+      args:
+        PUID: ${PUID:-1000}
+        PGID: ${PGID:-1000}
+    image: videostudio/app:dev
+    container_name: videostudio-app
+    <<: [*gpu-nvidia, *logging]
+    init: true
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATA_DIR: /data
+      HOME: /tmp
+      FFMPEG_PATH: ${FFMPEG_PATH:-/usr/bin/ffmpeg}
+      FFPROBE_PATH: ${FFPROBE_PATH:-/usr/bin/ffprobe}
+      WHISPER_URL: ${WHISPER_URL:-http://whisper:8000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # "video" es obligatorio para NVENC/NVDEC
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    volumes:
+      - type: bind
+        source: ${DATA_DIR:-./data}
+        target: /data
+    # Intel Quick Sync / VAAPI
+    devices:
+      - "/dev/dri:/dev/dri"
+    group_add:
+      - "${RENDER_GID:-992}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    shm_size: "1gb"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck-app.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      whisper:
+        condition: service_healthy
+        required: false
+
+  # ------------------------------------------------------------------ whisper
+  # faster-whisper sobre CUDA. Solo expuesto en la red interna de compose.
+  whisper:
+    build:
+      context: .
+      dockerfile: services/whisper/Dockerfile
+    image: videostudio/whisper:dev
+    container_name: videostudio-whisper
+    <<: [*gpu-nvidia, *logging]
+    init: true
+    restart: unless-stopped
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      HOME: /tmp
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      HF_HOME: /models/hf
+      XDG_CACHE_HOME: /models/cache
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_COMPUTE: ${WHISPER_COMPUTE:-int8_float16}
+      WHISPER_MODEL_DIR: /models/whisper
+    volumes:
+      - whisper-models:/models
+      - type: bind
+        source: ${DATA_DIR:-./data}
+        target: /data
+        read_only: true
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  # ------------------------------------------------------------------- ollama
+  # Opcional: `docker compose --profile ollama up -d ollama`.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: videostudio-ollama
+    profiles: ["ollama"]
+    <<: [*gpu-nvidia, *logging]
+    restart: unless-stopped
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      OLLAMA_HOST: 0.0.0.0:11434
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # ------------------------------------------------------------------ toolbox
+  # Node + pnpm para instalar dependencias, tests y agentes, sin ensuciar el host.
+  toolbox:
+    build:
+      context: .
+      dockerfile: docker/toolbox.Dockerfile
+    image: videostudio/toolbox:dev
+    profiles: ["tools"]
+    working_dir: /workspace
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      HOME: /tmp
+      CI: "1"
+      DISABLE_TELEMETRY: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      npm_config_store_dir: /tmp/pnpm-store
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+    entrypoint: ["/bin/bash", "-lc"]
+
+volumes:
+  whisper-models:
+  ollama-models:
