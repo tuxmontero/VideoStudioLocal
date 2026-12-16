@@ -18,3 +18,7 @@ export * from './export/props.js';
 export * from './schemas/media.js';
 export * from './schemas/overlays.js';
 export * from './overlays/resolve.js';
+export * from './schemas/markers.js';
+export * from './schemas/recordings.js';
+export * from './schemas/scripts.js';
+export * from './recording/timeline.js';

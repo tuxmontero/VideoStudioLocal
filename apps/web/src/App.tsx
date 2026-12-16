@@ -8,6 +8,7 @@ import Hardware from '@/pages/hardware';
 import Media from '@/pages/media';
 import ProjectEditor from '@/pages/project-editor';
 import Projects from '@/pages/projects';
+import Record from '@/pages/record';
 import Videos from '@/pages/videos';
 
 const queryClient = new QueryClient({
@@ -30,6 +31,8 @@ function Router() {
         <Hardware />
       ) : path === '/media' ? (
         <Media />
+      ) : path === '/record' ? (
+        <Record />
       ) : path === '/videos' ? (
         <Videos />
       ) : (

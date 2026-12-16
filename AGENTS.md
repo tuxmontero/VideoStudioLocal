@@ -112,7 +112,7 @@ sin anotarlo en `docs/skills.md`.
 | F3 | transcripción + edición por texto | ✅ entregada |
 | F4 | audio, subtítulos, export | ✅ entregada |
 | F4b | media + overlays | ✅ entregada |
-| F5 | grabación + teleprompter | pendiente |
+| F5 | grabación + teleprompter | ✅ entregada |
 | F6 | proveedores de IA | pendiente |
 | F7 | Remotion avanzado y automatizaciones | pendiente |
 

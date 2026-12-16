@@ -16,10 +16,12 @@ import {
   buildExportProps,
   type EdlCutRecord,
   type Job,
+  type Marker,
   type ProjectDetail,
   type SilencePreset,
 } from '@videostudio/shared';
 import { ExportPanel } from '@/components/export-panel';
+import { MarkersPanel } from '@/components/markers-panel';
 import { OverlayPanel } from '@/components/overlay-panel';
 import { TranscriptPanel } from '@/components/transcript-panel';
 import { Button } from '@/components/ui/button';
@@ -33,6 +35,7 @@ import {
   detectSilences,
   formatDuration,
   getJob,
+  getMarkers,
   getOutputSettings,
   getProject,
   getSilences,
@@ -68,9 +71,11 @@ function formatTime(ms: number): string {
 
 function Timeline({
   detail,
+  markers,
   onSeek,
 }: {
   detail: ProjectDetail;
+  markers: readonly Marker[];
   onSeek: (sourceMs: number) => void;
 }) {
   const duration = detail.video.durationMs ?? 0;
@@ -104,6 +109,16 @@ function Timeline({
             }}
           />
         ))}
+      {markers.map((marker) => (
+        <div
+          key={`marker-${marker.id}`}
+          title={`${marker.kind === 'retake' ? 'Toma falsa' : 'Nota'} · ${formatTime(marker.timeMs)}`}
+          className={`absolute inset-y-0 z-10 w-0.5 ${
+            marker.kind === 'retake' ? 'bg-warn' : 'bg-foreground/80'
+          }`}
+          style={{ left: `${pct(marker.timeMs)}%` }}
+        />
+      ))}
       {detail.timeline.segments.map((segment, index) => (
         <button
           key={`${segment.sourceInMs}-${index}`}
@@ -159,6 +174,12 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
   const transcript = useQuery({
     queryKey: ['transcript', videoId ?? ''],
     queryFn: () => getTranscript(videoId ?? ''),
+    enabled: Boolean(videoId),
+    retry: 1,
+  });
+  const markers = useQuery({
+    queryKey: ['markers', videoId ?? ''],
+    queryFn: () => getMarkers(videoId ?? ''),
     enabled: Boolean(videoId),
     retry: 1,
   });
@@ -517,7 +538,7 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
               </span>
             </CardHeader>
             <CardContent className="space-y-3">
-              <Timeline detail={detail} onSeek={seek} />
+              <Timeline detail={detail} markers={markers.data ?? []} onSeek={seek} />
               <div className="flex flex-wrap items-end gap-2 text-xs">
                 <label className="flex flex-col gap-1 text-muted-foreground">
                   Entra (s)
@@ -695,6 +716,15 @@ export default function ProjectEditor({ projectId }: { projectId: string }) {
             videoId={detail.videoId}
             detail={detail}
             currentMs={currentMs}
+            onProjectUpdated={applyDetail}
+            onMessage={setMessage}
+          />
+
+          <MarkersPanel
+            projectId={projectId}
+            videoId={detail.videoId}
+            currentMs={currentMs}
+            onSeek={seek}
             onProjectUpdated={applyDetail}
             onMessage={setMessage}
           />

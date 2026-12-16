@@ -48,7 +48,8 @@ F2 añade `projects`, `edl_cuts`, `edl_versions` y `silence_detections`, y ampl�
 `transcript_words` (índice de palabras en source time y marca de muletilla); F4 añade
 `subtitle_styles`, `project_output_settings` (subtítulos y audio por proyecto) y
 `exports`; F4b añade `media_assets` (biblioteca de imágenes/clips) y `edl_overlays`
-(overlays de medios y anotaciones vectoriales en source time).
+(overlays de medios y anotaciones vectoriales en source time); F5 añade `markers`
+(notas y tomas falsas ligadas al vídeo) y `teleprompter_scripts`.
 
 ## Pipeline de F1
 
@@ -205,6 +206,36 @@ buildExportProps() ──▶ RenderOverlay[] (frames de salida, URLs /library)
   los overlays resueltos en `params_json` y el render los pide por
   `http://127.0.0.1:PORT/library/...`. Sin audio de clips overlay (decisión de F4b).
 
+## Pipeline de F5
+
+```
+cámara + micro ──getUserMedia──▶ canvas 1080×1920@30 ──captureStream(30)──┐
+                                                                    MediaRecorder(WebM)
+                                                                         │ chunks ~2 s
+navegador ──POST /api/recordings/:id/chunks──▶ temp/recordings/<id>.part (append)
+                                                                         │ finish
+   remux si falta duración (WebM live) → ffprobe → SHA-256 → uploads/<id>/original.<ext> (0444)
+                                                                         │
+        markers (M retake / N note) + project (opcional) + prepare_video (job)
+                                                                         │
+                                                    editor: pines + «Cortar toma» (cut retake)
+```
+
+- **Normalización**: el canvas recorta con `cover` a 1080×1920 a 30 fps; el espejo se
+  aplica al canvas (preview y grabación coinciden). Sin pausa de grabación en F5.
+- **Sesiones**: en memoria + `temp/recordings/<id>.part`; chunks multipart
+  secuenciales, límite por chunk 64 MB y total `MAX_UPLOAD_MB`; un chunk fallido queda
+  al frente de la cola para reintentar. Si el servidor reinicia, la sesión da 404.
+- **WebM de MediaRecorder**: suele no traer duración y reportar `r_frame_rate 1000`;
+  `RecordingsService.finish()` hace un remux `-c copy` para fijar duración y normaliza
+  el fps a 30 si el sonda devuelve >120. El proxy aplica `fps=30,scale=…`.
+- **Marcadores**: `markers` (kind `retake|note|highlight`, `time_ms`, `end_ms`
+  opcional) en source time; `clampMarkersToDuration()` los acota al finalizar.
+  `POST /api/projects/:id/markers/:markerId/cut` crea un corte `reason: 'retake'` con
+  `payload: { markerId }` dentro de la transacción y versión normales.
+- **Teleprompter**: guiones CRUD en SQLite; scroll con `requestAnimationFrame` y
+  ajustes de velocidad/letra/espejo en `localStorage`.
+
 ## API y eventos
 
 | Ruta | Uso |
@@ -242,6 +273,10 @@ buildExportProps() ──▶ RenderOverlay[] (frames de salida, URLs /library)
 | `GET /library/*` | medios de la biblioteca en solo lectura con `Range` |
 | `GET/POST /api/projects/:id/overlays` | lista con ventana/estado; alta (imagen, vídeo o anotación) |
 | `PATCH/DELETE /api/projects/:id/overlays/:overlayId` | editar, reanclar o borrar; versiona cortes + overlays |
+| `POST /api/recordings` · `POST .../:id/chunks` · `POST .../:id/finish` · `DELETE .../:id` | sesión de grabación por chunks, cierre (vídeo+marcadores+proyecto+prepare) y descarte |
+| `GET/POST /api/videos/:id/markers` · `PATCH/DELETE /api/markers/:id` | marcadores del vídeo |
+| `POST /api/projects/:id/markers/:markerId/cut` | convierte un retake en corte versionado |
+| `GET/POST /api/scripts` · `PATCH/DELETE /api/scripts/:id` | guiones del teleprompter |
 | `GET /media/*` | proxies y miniaturas en solo lectura, con `Range` para el `<video>` |
 | `GET /api/events/sse` | streaming de IA (F6), con heartbeat cada 15 s |
 | `WS /ws` | eventos `{ topic, type, payload, ts }` para jobs y proyectos |
@@ -275,6 +310,8 @@ SWR ni fetch suelto en componentes.
 | biblioteca de medios y ficheros | `apps/server/src/services/media.ts`, `media/library/` |
 | overlays, anclas y huérfanos | `packages/shared/src/overlays/resolve.ts`, `apps/server/src/services/projects.ts` |
 | capas de overlay/anotación | `packages/remotion/src/OverlayLayer.tsx`, `AnnotationLayer.tsx` |
+| grabación y marcadores | `apps/server/src/services/recordings.ts`, `markers.ts`, `apps/web/src/pages/record.tsx`, `lib/recorder.ts` |
+| teleprompter | `apps/web/src/components/teleprompter.tsx`, `apps/server/src/services/scripts.ts` |
 | API y eventos | `apps/server/src/app.ts`, `routes/`, `ws/` |
 | panel | `apps/web/src/pages/`, `components/ui/` |
 | composición 9:16 | `packages/remotion/src/` |

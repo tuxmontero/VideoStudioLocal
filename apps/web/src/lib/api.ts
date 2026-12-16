@@ -1,14 +1,20 @@
 import {
   CreateExportResponseSchema,
+  CreateRecordingResponseSchema,
   ExportListSchema,
+  FinishRecordingResponseSchema,
   HardwareStateSchema,
   JobListSchema,
   JobSchema,
+  MarkerListSchema,
+  MarkerSchema,
   MediaAssetSchema,
   MediaListSchema,
   MusicUploadResponseSchema,
   OutputSettingsSchema,
   ProjectDetailSchema,
+  ScriptListSchema,
+  ScriptSchema,
   SubtitleStyleRecordSchema,
   TranscriptSchema,
   VideoListSchema,
@@ -16,14 +22,18 @@ import {
   type AudioSettings,
   type CreateOverlayBody,
   type ExportRecord,
+  type FinishRecordingBody,
+  type FinishRecordingResponse,
   type HardwareState,
   type Job,
   type LaneConfig,
+  type Marker,
   type MediaAsset,
   type OutputSettings,
   type ProjectDetail,
   type ProjectSummary,
   type ProjectVersion,
+  type Script,
   type SilenceDetection,
   type SilencePreset,
   type SubtitleStyle,
@@ -518,4 +528,125 @@ export async function deleteOverlay(projectId: string, overlayId: string): Promi
       { method: 'DELETE' },
     ),
   );
+}
+
+// --- Grabación, marcadores y guiones (F5) ------------------------------------
+
+export async function createRecordingSession(): Promise<{
+  id: string;
+  maxBytes: number;
+  chunkBytesMax: number;
+}> {
+  return CreateRecordingResponseSchema.parse(
+    await request('/recordings', { method: 'POST', body: JSON.stringify({}) }),
+  );
+}
+
+export async function uploadRecordingChunk(
+  sessionId: string,
+  chunk: Blob,
+): Promise<{ received: number; totalBytes: number }> {
+  const form = new FormData();
+  form.append('file', chunk, 'chunk.webm');
+  const response = await fetch(`/api/recordings/${encodeURIComponent(sessionId)}/chunks`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      message = body.error ?? message;
+    } catch {
+      // sin JSON
+    }
+    throw new Error(message);
+  }
+  return (await response.json()) as { received: number; totalBytes: number };
+}
+
+export async function finishRecording(
+  sessionId: string,
+  body: FinishRecordingBody,
+): Promise<FinishRecordingResponse> {
+  return FinishRecordingResponseSchema.parse(
+    await request(`/recordings/${encodeURIComponent(sessionId)}/finish`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function cancelRecording(sessionId: string): Promise<void> {
+  await request(`/recordings/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+}
+
+export async function getMarkers(videoId: string): Promise<Marker[]> {
+  const body = MarkerListSchema.parse(await request(`/videos/${encodeURIComponent(videoId)}/markers`));
+  return body.data;
+}
+
+export async function createMarker(
+  videoId: string,
+  body: { kind?: Marker['kind']; timeMs: number; endMs?: number | null; note?: string | null },
+): Promise<Marker> {
+  return MarkerSchema.parse(
+    await request(`/videos/${encodeURIComponent(videoId)}/markers`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function updateMarker(
+  id: string,
+  patch: { kind?: Marker['kind']; timeMs?: number; endMs?: number | null; note?: string | null },
+): Promise<Marker> {
+  return MarkerSchema.parse(
+    await request(`/markers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  );
+}
+
+export async function deleteMarker(id: string): Promise<void> {
+  await request(`/markers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function cutFromMarker(
+  projectId: string,
+  markerId: string,
+  body: { sourceInMs?: number; sourceOutMs?: number } = {},
+): Promise<ProjectDetail> {
+  return ProjectDetailSchema.parse(
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/markers/${encodeURIComponent(markerId)}/cut`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  );
+}
+
+export async function getScripts(): Promise<Script[]> {
+  const body = ScriptListSchema.parse(await request('/scripts'));
+  return body.data;
+}
+
+export async function createScript(body: { title: string; body: string }): Promise<Script> {
+  return ScriptSchema.parse(
+    await request('/scripts', { method: 'POST', body: JSON.stringify(body) }),
+  );
+}
+
+export async function updateScript(id: string, patch: { title?: string; body?: string }): Promise<Script> {
+  return ScriptSchema.parse(
+    await request(`/scripts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  );
+}
+
+export async function deleteScript(id: string): Promise<void> {
+  await request(`/scripts/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

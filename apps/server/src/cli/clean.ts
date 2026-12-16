@@ -18,7 +18,7 @@ const isOld = (full: string): boolean => Date.now() - statSync(full).mtimeMs > M
 
 if (existsSync(tempDir)) {
   for (const entry of readdirSync(tempDir, { withFileTypes: true })) {
-    if (entry.name === 'exports' && entry.isDirectory()) continue;
+    if ((entry.name === 'exports' || entry.name === 'recordings') && entry.isDirectory()) continue;
     const full = join(tempDir, entry.name);
     try {
       if (isOld(full)) {
@@ -41,6 +41,23 @@ if (existsSync(exportsTempDir)) {
       if (isOld(full)) {
         rmSync(full, { recursive: true, force: true });
         removedExportTemp += 1;
+      }
+    } catch {
+      // Carrera con otro proceso: se ignora.
+    }
+  }
+}
+
+// Sesiones de grabación huérfanas (más de 24 h).
+let removedRecordingsTemp = 0;
+const recordingsTempDir = join(tempDir, 'recordings');
+if (existsSync(recordingsTempDir)) {
+  for (const entry of readdirSync(recordingsTempDir, { withFileTypes: true })) {
+    const full = join(recordingsTempDir, entry.name);
+    try {
+      if (isOld(full)) {
+        rmSync(full, { recursive: true, force: true });
+        removedRecordingsTemp += 1;
       }
     } catch {
       // Carrera con otro proceso: se ignora.
@@ -103,6 +120,7 @@ console.log(
       ok: true,
       removedTemp,
       removedExportTemp,
+      removedRecordingsTemp,
       orphanProxiesRemoved,
       proxiesMarkedMissing,
       skipped,

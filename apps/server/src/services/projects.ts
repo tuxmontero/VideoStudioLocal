@@ -228,7 +228,14 @@ export class ProjectService {
 
   addCut(
     id: string,
-    input: { sourceInMs: number; sourceOutMs: number; reason?: CutReason; enabled?: boolean },
+    input: {
+      sourceInMs: number;
+      sourceOutMs: number;
+      reason?: CutReason;
+      enabled?: boolean;
+      payload?: unknown;
+      label?: string;
+    },
   ): ProjectDetail {
     const duration = this.durationOf(id);
     this.validateRange(duration, input.sourceInMs, input.sourceOutMs);
@@ -241,11 +248,11 @@ export class ProjectService {
         sourceOutMs: input.sourceOutMs,
         enabled: input.enabled ?? true,
         reason: input.reason ?? 'manual',
-        payload: { origin: 'manual' },
+        payload: input.payload ?? { origin: 'manual' },
       });
       this.deps.projects.touch(id);
       this.refreshOrphanFlagsForProject(id);
-      this.snapshot(id, 'corte manual');
+      this.snapshot(id, input.label ?? 'corte manual');
     })();
 
     return this.detail(id);

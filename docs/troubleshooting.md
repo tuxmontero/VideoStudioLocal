@@ -244,3 +244,41 @@ Ambos usan `buildExportProps()` y `VideoComposition`. Comprueba que:
 3. el layout `split_top`/`split_bottom` espera al overlay en la mitad correspondiente y
    reencuadra el vídeo base en la otra; en `pip` la esquina por defecto es arriba a la
    derecha.
+
+## La grabación del navegador falla al finalizar (`ffprobe` / duración)
+
+- `MediaRecorder` escribe WebM «en vivo» sin duración en la cabecera y con timebase de
+  1 ms. `RecordingsService.finish()` hace un remux `ffmpeg -c copy` para fijar la duración y
+  normaliza el fps guardado a 30 si el sonda devuelve un valor absurdo (>120).
+- Si el remux no arregla el archivo, el error `422` indica que ffprobe no lo reconoce;
+  revisa `docker compose logs app` (aviso `grabación no válida según ffprobe`) y prueba a
+  grabar de nuevo con Chrome/Chromium actualizado (`video/webm;codecs=vp9,opus`).
+- El proxy filtra `fps=30,scale=-2:1280`; sin ese filtro un WebM con `r_frame_rate=1000`
+  generaría un proxy de miles de fotogramas duplicados.
+
+## Permisos de cámara o micrófono
+
+- `getUserMedia` solo funciona en `http://127.0.0.1`/`localhost` o HTTPS. Abrir la app
+  desde otra IP por HTTP muestra el aviso de contexto no seguro.
+- Si el permiso está denegado, el navegador lo recuerda por origen: restablícelo desde el
+  candado de la barra de direcciones. Cierra otras apps que estén usando la cámara si
+  aparece «en uso por otra aplicación».
+- Para verificar sin cámara real se puede usar Chrome con
+  `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`.
+
+## Un chunk de grabación falla o la sesión da 404
+
+- Los chunks se envían en orden y el fallido queda al frente de la cola; pulsa
+  **Reintentar** en la página Grabar. «Detener» se desactiva mientras haya un error de
+  subida para no finalizar una grabación incompleta.
+- Si el servidor se reinició, las sesiones viven en memoria y `/chunks`/`/finish`
+  devuelven `404`: descarta y vuelve a grabar. `clean.ts` borra los `.part` de
+  `temp/recordings` con más de 24 h.
+- Límites: 64 MB por chunk y `MAX_UPLOAD_MB` en total (8 GB por defecto).
+
+## Un marcador no se puede convertir en corte (400)
+
+Los marcadores `note`/`highlight` son puntuales (sin `end_ms`). Para cortar desde uno
+puntual hay que indicar el rango en el body
+(`POST /api/projects/:id/markers/:markerId/cut` con `sourceInMs`/`sourceOutMs`); para los
+`retake` grabados con `M` el rango ya viene incluido.

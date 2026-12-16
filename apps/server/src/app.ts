@@ -16,10 +16,12 @@ import { createCutsRepo } from './db/edl-cuts.js';
 import { createExportsRepo } from './db/exports.js';
 import { createHardwareRepo } from './db/hardware.js';
 import { createJobsRepo } from './db/jobs.js';
+import { createMarkersRepo } from './db/markers.js';
 import { createMediaRepo } from './db/media.js';
 import { createOutputSettingsRepo } from './db/output-settings.js';
 import { createOverlaysRepo } from './db/overlays.js';
 import { createProjectsRepo } from './db/projects.js';
+import { createScriptsRepo } from './db/scripts.js';
 import { createSilencesRepo } from './db/silences.js';
 import { createSubtitleStylesRepo } from './db/subtitle-styles.js';
 import { createTranscriptsRepo } from './db/transcripts.js';
@@ -30,8 +32,11 @@ import { registerExportRoutes } from './routes/exports.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerHardwareRoutes } from './routes/hardware.js';
 import { registerJobRoutes } from './routes/jobs.js';
+import { registerMarkerRoutes } from './routes/markers.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerProjectRoutes } from './routes/projects.js';
+import { registerRecordingRoutes } from './routes/recordings.js';
+import { registerScriptRoutes } from './routes/scripts.js';
 import { registerVideoRoutes } from './routes/videos.js';
 import { planEncoder } from './services/encoder-plan.js';
 import { FfmpegRunner } from './services/ffmpeg-runner.js';
@@ -41,10 +46,13 @@ import { LaneScheduler } from './services/lane-scheduler.js';
 import { createPrepareVideoHandler } from './services/prepare-video.js';
 import { ProjectService } from './services/projects.js';
 import { createExportHandler, ExportsService } from './services/exports.js';
+import { MarkersService } from './services/markers.js';
 import { MediaService } from './services/media.js';
 import { OutputService } from './services/output.js';
+import { RecordingsService } from './services/recordings.js';
 import { RemotionRenderWorker } from './services/render-worker-client.js';
 import { createDetectSilenceHandler } from './services/silence.js';
+import { ScriptsService } from './services/scripts.js';
 import { SubtitleStylesService } from './services/subtitle-styles.js';
 import { createTranscribeHandler } from './services/transcribe.js';
 import { TranscriptService } from './services/transcripts.js';
@@ -104,6 +112,8 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   const subtitleStylesRepo = createSubtitleStylesRepo(db);
   const mediaRepo = createMediaRepo(db);
   const overlaysRepo = createOverlaysRepo(db);
+  const markersRepo = createMarkersRepo(db);
+  const scriptsRepo = createScriptsRepo(db);
   const scheduler = new LaneScheduler(() => hardwareRepo.lanes());
   const hardware = new HardwareService({
     config,
@@ -142,6 +152,21 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     probe: ffprobe,
     logger,
   });
+  const recordings = new RecordingsService({
+    config,
+    db,
+    videos: videosRepo,
+    markers: markersRepo,
+    probe: ffprobe,
+    ffmpeg,
+    logger,
+  });
+  const markers = new MarkersService({
+    markers: markersRepo,
+    videos: videosRepo,
+    projects,
+  });
+  const scripts = new ScriptsService(scriptsRepo);
   const transcripts = new TranscriptService({ transcripts: transcriptsRepo, videos: videosRepo });
   const whisper = new WhisperClient({
     baseUrl: config.WHISPER_URL,
@@ -201,7 +226,8 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
     codec: 'h264' as const,
     height: config.PROXY_HEIGHT,
     quality: 26,
-    filter: `scale=-2:${config.PROXY_HEIGHT}`,
+    // Los proxies van a 30 fps (los WebM de MediaRecorder traen timebase de 1 ms).
+    filter: `fps=30,scale=-2:${config.PROXY_HEIGHT}`,
     forceCpu: config.FORCE_CPU,
   };
 
@@ -309,6 +335,9 @@ export async function buildApp(options: { config?: Config } = {}): Promise<AppCo
   registerHardwareRoutes(app, { hardware, logger });
   registerVideoRoutes(app, { config, videos, transcripts, jobsRepo, jobs });
   registerMediaRoutes(app, { media });
+  registerRecordingRoutes(app, { recordings, projects, jobsRepo, jobs });
+  registerMarkerRoutes(app, { markers });
+  registerScriptRoutes(app, { scripts });
   registerProjectRoutes(app, { projects, jobsRepo, jobs });
   registerExportRoutes(app, {
     config,
